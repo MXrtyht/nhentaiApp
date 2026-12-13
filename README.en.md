@@ -20,8 +20,8 @@ Jetpack Compose, focused on browsing, favourites, and offline downloads.
   prefix tag suggestions (300 ms debounce + 32-entry cache), removable query capsules,
   and optional inherited feed filtering (typed terms override matching filter groups).
 - **Gallery detail**: Grouped tags, page thumbnail strip, related galleries, shared
-  cover transition with `PageBar` occlusion clipping, long-press title copy, and
-  long-press multi-tag search.
+  cover transition with `PageBar` occlusion clipping, tap-to-toggle Japanese/English
+  title, long-press title copy, and long-press multi-tag search.
 - **Reader**: Continuous vertical scroll, centroid-anchored pinch-to-zoom, tap-to-reload on
   failed pages, 0–3 page incremental sliding-window disk prefetch after 150 ms scroll settle
   (retaining overlapping in-flight requests across page turns, paused in battery saver,
@@ -34,10 +34,13 @@ Jetpack Compose, focused on browsing, favourites, and offline downloads.
   (`setRequiresBatteryNotLow`), and full offline reading.
 - **Account**: Sign-in, favourites (with cutout heart-lens search and query capsules),
   active session management, and API keys.
-- **Settings & updates**: Two-level settings for theme colour, pure-black OLED neutral
-  dark and light/dark mode, storage cap with live image-cache budget and active
-  constraint source readout, low-battery download pause and cache cleanup, instant EN/ZH
-  UI language toggle, and manual GitHub Release update checks.
+- **Settings & updates**: Two-level settings organised into focused sub-groups
+  (Appearance & Theme, Display & Language, Reading & Browsing; Space Quota, Download
+  Strategy, Data Cleanup) covering light/dark mode, theme colour, pure-black OLED
+  neutral dark, display refresh-rate preference (system default or fixed Hz modes),
+  storage cap with live image-cache budget and active constraint source readout,
+  low-battery download pause and cache cleanup, instant EN/ZH UI language toggle, and
+  manual GitHub Release update checks.
 - **Unified notices & skeletons**: App-wide top capsule banners (`TopBannerHost`) and
   shimmer-free skeleton placeholders delayed by 200 ms.
 
@@ -129,17 +132,30 @@ kotlinx.serialization, WorkManager, and Preferences DataStore (no SQLite/Room da
   timeout before enqueue/start, and 5 consecutive page failures abort early with partial
   metadata saved (`complete = false`) to prevent wasted background retries. Pages write to
   `.part` before atomic rename.
-- **Storage budget, cold-start & memory bounds**: `DiskCacheBudgetResolver` serves as the
-  single source of truth for Coil's LRU disk-cache cap and Storage Settings readout—scaling
-  with the configured storage tier after subtracting downloaded bytes (with a `128 MiB`
-  floor and `6 GiB` Unlimited ceiling) while bounding against `3%` of partition capacity
-  and `25%` of free space so entries evict smoothly instead of wiping on cold start.
-  `AppStartup` checks `NET_CAPABILITY_VALIDATED` before refreshing user state and delays
-  storage quota enforcement by 3.5 s so disk traversal never contends with first-frame
-  rendering. The reader bounds decode dimensions to screen width ×
+- **Storage budget, cold-start & memory bounds**: `StoragePreferences` maintains a
+  non-blocking `SharedPreferences` cold-start snapshot of the configured storage tier and
+  last-measured download footprint so `NhentaiApplication` resolves Coil's `DiskCache`
+  cap without blocking the main thread on DataStore or directory walks.
+  `DiskCacheBudgetResolver` serves as the single source of truth for Coil's LRU disk-cache
+  cap and Storage Settings readout—scaling with the configured storage tier after
+  subtracting downloaded bytes (with a `128 MiB` floor and `6 GiB` Unlimited ceiling)
+  while bounding against `3%` of partition capacity and `25%` of free space so entries
+  evict smoothly instead of wiping on cold start. `AppStartup` pre-warms
+  `SingletonImageLoader` on `Dispatchers.IO` at launch (opening the `DiskCache` journal off
+  the main thread), checks `NET_CAPABILITY_VALIDATED` before refreshing user state, and
+  delays storage quota enforcement by 3.5 s so disk traversal never contends with
+  first-frame rendering. The reader bounds decode dimensions to screen width ×
   `min(2× screen height, 4096 px)` for tall strips, probes local page aspect ratios
   concurrently via `inJustDecodeBounds` (`Semaphore(8)`), and applies dimming via a
   single-pass `ColorMatrix` without full-screen overdraw.
+- **Pixel-accurate chrome scroll & per-frame outline invalidation**: `ChromeVisibility`
+  attaches `nestedScrollConnection` directly to scrollable grids to consume exact pixel
+  scroll deltas (replacing index-based estimates that spiked across row boundaries) and
+  settles cleanly when drag/fling finishes so bars never stay half-clipped. Transition
+  clip shapes (`InterpolatedRoundedShape` for shared-cover morphing and
+  `CircularRevealShape` for the reader radial reveal) are implemented as `data class`
+  types parameterised by per-frame `progress` so `ReusableGraphicsLayerScope` detects
+  value changes and invalidates outlines on every frame.
 - **In-app localisation**: Overrides `LocalConfiguration` and `LocalResources` while
   keeping the `Activity`-backed `LocalContext` intact for `hiltViewModel()`. API
   content (titles, tags, comments) is never translated.

@@ -40,6 +40,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -109,41 +111,16 @@ fun SearchRoute(
     // the screen.
     var showFilterSheet by rememberSaveable { mutableStateOf(false) }
 
-    // Feed scroll deltas into the shared chrome state, exactly as Home does.
+    // Pixel scroll deltas come from `chrome.nestedScrollConnection` attached to the
+    // grid; this effect attaches the animation scope and settles the chrome once
+    // scrolling stops.
     LaunchedEffect(gridState) {
         chrome.attachScope(this)
 
-        launch {
-            snapshotFlow { gridState.isScrollInProgress }.collect { inProgress ->
-                if (!inProgress) {
-                    chrome.settle(atTop = !gridState.canScrollBackward)
-                }
+        snapshotFlow { gridState.isScrollInProgress }.collect { inProgress ->
+            if (!inProgress) {
+                chrome.settle(atTop = !gridState.canScrollBackward)
             }
-        }
-
-        var lastOffset = gridState.firstVisibleItemScrollOffset
-        var lastIndex = gridState.firstVisibleItemIndex
-
-        snapshotFlow {
-            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
-        }.collect { (index, offset) ->
-            val delta = if (index != lastIndex) {
-                // Measured row height rather than a constant: it changes with the
-                // card ratio and the screen width.
-                val rowHeight = gridState.layoutInfo.visibleItemsInfo
-                    .firstOrNull { it.index == index }
-                    ?.size
-                    ?.height
-                    ?.toFloat()
-                    ?: gridState.layoutInfo.viewportSize.height.toFloat()
-
-                (index - lastIndex) * rowHeight
-            } else {
-                (offset - lastOffset).toFloat()
-            }
-            lastIndex = index
-            lastOffset = offset
-            chrome.onScroll(delta)
         }
     }
 
@@ -211,6 +188,7 @@ fun SearchRoute(
         onGalleryClick = onGalleryClick,
         gridState = gridState,
         chromeFraction = { chrome.fraction },
+        nestedScrollConnection = chrome.nestedScrollConnection,
         suggestions = suggestions,
         onRemoveTerm = { token ->
             // The typed query, not the composed one: the capsule's range was measured
@@ -249,6 +227,7 @@ private fun SearchContent(
     onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any, gallery: Gallery) -> Unit,
     gridState: LazyGridState,
     chromeFraction: () -> Float,
+    nestedScrollConnection: NestedScrollConnection,
     suggestions: SearchSuggestionsViewModel,
     /**
      * Drops one term from the running query and re-runs it.
@@ -411,6 +390,7 @@ private fun SearchContent(
             // The header draws the hint block while the field is being written into,
             // so the copy down here has to stand aside or the help appears twice.
             showHint = !editing,
+            nestedScrollConnection = nestedScrollConnection,
         )
 
         // Header, floating. Never removed from composition: an early return would
@@ -709,6 +689,7 @@ private fun Results(
      * itself and a second copy here would say everything twice.
      */
     showHint: Boolean,
+    nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {},
 ) {
     when {
         uiState.isEmptyQuery -> {
@@ -766,7 +747,9 @@ private fun Results(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(GalleryGridDefaults.COLUMNS),
                 state = gridState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(nestedScrollConnection),
                 // The same numbers as the feed's grid, from one place. These were
                 // literals here and literals there; two sets of the same three values
                 // is exactly the pair that drifts.

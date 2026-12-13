@@ -119,13 +119,6 @@ fun Modifier.readerCircularReveal(
         }
     }
 
-    val shape = remember(origin) {
-        CircularRevealShape(
-            origin = origin,
-            fractionProvider = { progress },
-        )
-    }
-
     this.graphicsLayer {
         val p = progress.coerceIn(0f, 1f)
         if (p >= FULL_REVEAL_THRESHOLD) {
@@ -155,7 +148,12 @@ fun Modifier.readerCircularReveal(
             TransformOrigin.Center
         }
 
-        this.shape = shape
+        // Instantiate with the current frame's progress so `ReusableGraphicsLayerScope`
+        // sees a non-equal Shape value each frame and invalidates `Fields.Shape`.
+        this.shape = CircularRevealShape(
+            origin = origin,
+            progress = p,
+        )
         clip = true
     }
 }
@@ -163,17 +161,20 @@ fun Modifier.readerCircularReveal(
 /**
  * Hardware-accelerated circular outline expanding from [origin]'s inscribed
  * circle to the farthest corner of the viewport.
+ *
+ * Kept as a `data class` parameterized by [progress] so Compose's graphics layer
+ * detects value changes across animation frames and re-runs [createOutline].
  */
-private class CircularRevealShape(
+internal data class CircularRevealShape(
     private val origin: Rect,
-    private val fractionProvider: () -> Float,
+    private val progress: Float,
 ) : Shape {
     override fun createOutline(
         size: Size,
         layoutDirection: LayoutDirection,
         density: Density,
     ): Outline {
-        val f = fractionProvider().coerceIn(0f, 1f)
+        val f = progress.coerceIn(0f, 1f)
         if (f >= FULL_REVEAL_THRESHOLD || size.width <= 0f || size.height <= 0f) {
             return Outline.Rectangle(Rect(Offset.Zero, size))
         }

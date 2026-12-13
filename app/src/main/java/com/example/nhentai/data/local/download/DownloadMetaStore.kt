@@ -88,7 +88,7 @@ class DownloadMetaStore @Inject constructor(
 
 /**
  * Total bytes occupied by downloaded galleries, blocking variant for callers
- * already on a worker/background thread (e.g. Coil DiskCache initialization).
+ * already on a worker/background thread (e.g. [totalDownloadedBytes] or [com.example.nhentai.data.storage.StorageQuota.measure]).
  */
 fun DownloadPaths.totalDownloadedBytesBlocking(): Long {
     val root = root

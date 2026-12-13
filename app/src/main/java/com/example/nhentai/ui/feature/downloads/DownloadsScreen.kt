@@ -45,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,39 +106,16 @@ fun DownloadsRoute(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
 
-    // Scroll drives the bottom bar, exactly as on Home and Favourites.
+    // Pixel scroll deltas come from `chrome.nestedScrollConnection` attached to the
+    // grid; this effect attaches the animation scope and settles the chrome once
+    // scrolling stops.
     LaunchedEffect(gridState) {
         chrome.attachScope(this)
 
-        launch {
-            snapshotFlow { gridState.isScrollInProgress }.collect { inProgress ->
-                if (!inProgress) {
-                    chrome.settle(atTop = !gridState.canScrollBackward)
-                }
+        snapshotFlow { gridState.isScrollInProgress }.collect { inProgress ->
+            if (!inProgress) {
+                chrome.settle(atTop = !gridState.canScrollBackward)
             }
-        }
-
-        var lastOffset = gridState.firstVisibleItemScrollOffset
-        var lastIndex = gridState.firstVisibleItemIndex
-
-        snapshotFlow {
-            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
-        }.collect { (index, offset) ->
-            val delta = if (index != lastIndex) {
-                val rowHeight = gridState.layoutInfo.visibleItemsInfo
-                    .firstOrNull { it.index == index }
-                    ?.size
-                    ?.height
-                    ?.toFloat()
-                    ?: gridState.layoutInfo.viewportSize.height.toFloat()
-
-                (index - lastIndex) * rowHeight
-            } else {
-                (offset - lastOffset).toFloat()
-            }
-            lastIndex = index
-            lastOffset = offset
-            chrome.onScroll(delta)
         }
     }
 
@@ -197,6 +176,7 @@ fun DownloadsRoute(
             onGoToPage = viewModel::goToPage,
             onRefresh = viewModel::refresh,
             chromeFraction = { chrome.fraction },
+            nestedScrollConnection = chrome.nestedScrollConnection,
             modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
         )
     }
@@ -219,6 +199,7 @@ private fun DownloadsContent(
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
     chromeFraction: () -> Float = { 1f },
+    nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {},
 ) {
     val density = LocalDensity.current
 
@@ -277,7 +258,9 @@ private fun DownloadsContent(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(GalleryGridDefaults.COLUMNS),
                     state = gridState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(nestedScrollConnection),
                     contentPadding = PaddingValues(
                         start = GalleryGridDefaults.Spacing,
                         end = GalleryGridDefaults.Spacing,

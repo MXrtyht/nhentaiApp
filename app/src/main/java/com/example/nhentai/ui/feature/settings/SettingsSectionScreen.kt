@@ -214,6 +214,7 @@ fun SettingsSectionRoute(
                 onAccentChange = themeViewModel::setAccent,
                 onThemeModeChange = themeViewModel::setMode,
                 onNeutralSurfacesChange = themeViewModel::setNeutralSurfaces,
+                onRefreshRateChange = themeViewModel::setPreferredRefreshRateHz,
                 onLanguageChange = languageViewModel::setLanguage,
                 onPrefetchPageCountChange = { count ->
                     scope.launch { readerPreferences.setPrefetchPageCount(count) }

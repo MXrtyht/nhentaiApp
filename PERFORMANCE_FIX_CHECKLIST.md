@@ -1,6 +1,6 @@
 # 性能优化审查与修复清单（按优先级排序）
 
-本文档整理了代码库性能审查中发现的 6 项高收益优化机会，并按照**收益成本比（ROI）**、**并发阻塞风险**以及**用户直观体验敏感度**划分为三个执行梯队。
+本文档整理了代码库性能审查中发现并已落地的 9 项高收益优化与交互稳定性修复，并按照**收益成本比（ROI）**、**并发阻塞风险**以及**用户直观体验敏感度**划分为三个执行梯队。
 
 ---
 
@@ -94,3 +94,41 @@
 - **性能影响**：每次滚动状态变化或角标更新都会为所有可见卡片分配新的 `ImageRequest` 对象，并重建其 `Parameters` / `Extras` 映射表。
 - **修复方案**：
   - 在 `GalleryCard` 和 `HeroCover` 中均使用 `remember(context, source)` 包裹 `ImageRequest` 的构建逻辑。
+
+---
+
+### - [x] 7. 冷启动主线程 `DiskCache` 预算阻塞与 `SingletonImageLoader` 后台预热
+- **优先级**：P1（中高 — 消除首帧渲染前的主线程同步磁盘/DataStore 阻塞）
+- **涉及位置**：
+  - `StoragePreferences.kt`（`cachedLimit`、`cachedDownloadedBytes`、`updateCachedDownloadedBytes`）
+  - `NhentaiApplication.kt`（`resolveDiskCacheMaxBytes`）
+  - `StartupModule.kt`（`AppStartup.initialize`）
+  - `StorageQuota.kt`（`measure`）
+- **根本原因**：若在冷启动首次创建 `SingletonImageLoader` 时同步阻塞读取 DataStore（`runBlocking`）并遍历下载目录计算已占用体积，同时在首帧绘制路径上首次打开 Coil `DiskCache` 日志，会直接增加首帧延迟（TTFF）。
+- **已落地实现**：
+  - `StoragePreferences` 维护基于 `SharedPreferences` 的非阻塞冷启动快照（保存存储档位与最近一次在 `StorageQuota.measure()` 中测得的已下载字节数）；
+  - `NhentaiApplication.resolveDiskCacheMaxBytes` 直接读取非阻塞快照并传入 `existingCacheBytes = 0L`，使 `ImageLoader` 构建无需主线程等待 DataStore 或目录遍历；
+  - `AppStartup.initialize()` 在应用启动时立即于 `Dispatchers.IO` 预热 `SingletonImageLoader.get(context)`，提前完成 `DiskCache` 日志初始化。
+
+---
+
+### - [x] 8. 底栏隐藏联动改用 `NestedScrollConnection` 精确像素滚动增量
+- **优先级**：P2（常规 — 消除跨行滚动跳变与控制栏半遮挡悬停）
+- **涉及位置**：
+  - `ChromeVisibility.kt`（`nestedScrollConnection`、`onScroll`、`settle`）
+  - `HomeScreen.kt`、`FavoritesScreen.kt`、`DownloadsScreen.kt`、`SearchScreen.kt`
+- **根本原因**：早期基于 `LazyGridState` 首项索引与偏移估算滚动增量，跨越网格行边界时会发生突变；且拖曳/惯性结束后若缺少吸附收尾，底栏与浮动操作栏可能停留在半裁切状态。
+- **已落地实现**：
+  - 在各网格页面通过 `Modifier.nestedScroll(chrome.nestedScrollConnection)` 直接在 `onPostScroll` 中消费 `-consumed.y` 精确像素增量，移除旧阈值累加器；
+  - 在 `LaunchedEffect(gridState)` 监听到滚动结束后调用 `chrome.settle(atTop = !gridState.canScrollBackward)`，确保控制栏干净吸附为完全显示或完全隐藏。
+
+---
+
+### - [x] 9. 共享封面与阅读器展开转场使用按帧参数化 `Shape` 触发轮廓失效
+- **优先级**：P2（常规 — 修复合成层裁剪轮廓在动画帧间不更新的问题）
+- **涉及位置**：
+  - `HeroCover.kt`（`InterpolatedRoundedShape`）
+  - `ReaderRevealTransition.kt`（`CircularRevealShape`）
+- **根本原因**：在 `graphicsLayer` 中复用单一 `Shape` 实例或依赖闭包捕获变化进度时，Compose 的 `ReusableGraphicsLayerScope` 会因 `Shape` 值相等性检查通过而跳过 `Fields.Shape` 失效，导致圆角半径或圆形裁切半径在动画过程中停滞。
+- **已落地实现**：
+  - 将 `InterpolatedRoundedShape` 与 `CircularRevealShape` 均实现为携带当帧 `progress` 属性的不可变 `data class`，使每帧 `progress` 变化时 `equals` 返回 `false` 并稳定触发 `createOutline` 重算。

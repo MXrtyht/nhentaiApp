@@ -78,10 +78,8 @@ fun StorageSettingsSection(
         )
     }
 
-    // No title: the screen's own heading already says "Storage".
-    SettingsSection(title = null, modifier = modifier) {
-        // The cap comes first: it is the setting, and everything below is what the
-        // setting is about.
+    // 1. Storage Quota: total storage limit and current saved download footprint.
+    SettingsSection(title = stringResource(R.string.settings_group_storage_quota)) {
         SettingsRow(
             title = stringResource(R.string.storage_limit_title),
             description = when {
@@ -108,8 +106,6 @@ fun StorageSettingsSection(
                 .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Two rows of chips, wrapping: seven options do not fit on one line and
-            // a slider that snaps to fixed steps reads as broken on a phone.
             androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -132,27 +128,6 @@ fun StorageSettingsSection(
         SettingsDivider()
 
         SettingsRow(
-            title = stringResource(R.string.storage_pause_low_battery_title),
-            description = stringResource(R.string.storage_pause_low_battery_desc),
-            icon = Icons.Outlined.BatterySaver,
-            trailing = {
-                Switch(
-                    checked = state.pauseDownloadsOnLowBattery,
-                    onCheckedChange = onPauseDownloadsOnLowBatteryChange,
-                )
-            },
-        )
-
-        SettingsDivider()
-
-        // Not tappable.
-        //
-        // It used to switch to the Downloads tab, which is somewhere the user can
-        // already reach from the bottom bar -- so the row was a second door to a
-        // room with its own door, and tapping it dropped them out of Settings with
-        // no obvious way back. Here it only reports what is on disk; deleting it is
-        // the row at the bottom of this section.
-        SettingsRow(
             title = stringResource(R.string.storage_downloads_title),
             description = if (state.hasDownloads) {
                 pluralStringResource(
@@ -166,8 +141,25 @@ fun StorageSettingsSection(
             },
             icon = Icons.Outlined.Download,
         )
+    }
 
-        SettingsDivider()
+    // 2. Download Behaviour: battery-aware queue throttling.
+    SettingsSection(title = stringResource(R.string.settings_group_download_behavior)) {
+        SettingsRow(
+            title = stringResource(R.string.storage_pause_low_battery_title),
+            description = stringResource(R.string.storage_pause_low_battery_desc),
+            icon = Icons.Outlined.BatterySaver,
+            trailing = {
+                Switch(
+                    checked = state.pauseDownloadsOnLowBattery,
+                    onCheckedChange = onPauseDownloadsOnLowBatteryChange,
+                )
+            },
+        )
+    }
+
+    // 3. Data Cleanup: recoverable cache -> reading positions -> destructive download removal.
+    SettingsSection(title = stringResource(R.string.settings_group_storage_cleanup)) {
 
         val cacheDescription = buildString {
             if (state.effectiveImageCacheCapBytes > 0L) {

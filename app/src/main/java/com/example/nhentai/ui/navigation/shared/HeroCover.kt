@@ -133,13 +133,7 @@ fun HeroCover(
         val isReturningHere = transition.returning && transition.galleryId == galleryId
         val origin = if (matchesActive) transition.originBounds ?: finalRect else finalRect
         val density = LocalDensity.current
-        val animatedShape = remember(matchesActive, collapsedCorner, expandedCorner, progress) {
-            InterpolatedRoundedShape(
-                startCorner = if (matchesActive) collapsedCorner else expandedCorner,
-                endCorner = expandedCorner,
-                fractionProvider = { if (matchesActive) progress.value else 1f },
-            )
-        }
+        val startCorner = if (matchesActive) collapsedCorner else expandedCorner
 
         // Reserve the final height so nothing below jumps while animating.
         Box(
@@ -175,13 +169,18 @@ fun HeroCover(
                         }
                     }
                     .graphicsLayer {
+                        val currentFraction = if (matchesActive) progress.value.coerceIn(0f, 1f) else 1f
                         val expandAlpha = if (!matchesActive) {
                             1f
                         } else {
-                            (progress.value / EXPAND_FADE_END).coerceIn(0f, 1f)
+                            (currentFraction / EXPAND_FADE_END).coerceIn(0f, 1f)
                         }
                         alpha = if (isReturningHere) 0f else expandAlpha
-                        shape = animatedShape
+                        shape = InterpolatedRoundedShape(
+                            startCorner = startCorner,
+                            endCorner = expandedCorner,
+                            progress = currentFraction,
+                        )
                         clip = true
                     }
                     .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -294,13 +293,6 @@ fun SharedGalleryReturnOverlay(
         val density = LocalDensity.current
         val pageBar = transition.pageBarBounds
         val cornerRadiusPx = with(density) { (PageBarDefaults.Height / 2).toPx() }
-        val animatedShape = remember(transition) {
-            InterpolatedRoundedShape(
-                startCorner = 12.dp,
-                endCorner = 0.dp,
-                fractionProvider = { transition.progress.value.coerceIn(0f, 1f) },
-            )
-        }
 
         Box(
             modifier = Modifier
@@ -349,7 +341,11 @@ fun SharedGalleryReturnOverlay(
                     .graphicsLayer {
                         val fraction = transition.progress.value.coerceIn(0f, 1f)
                         alpha = (fraction / COLLAPSE_FADE_START).coerceIn(0f, 1f)
-                        shape = animatedShape
+                        shape = InterpolatedRoundedShape(
+                            startCorner = 12.dp,
+                            endCorner = 0.dp,
+                            progress = fraction,
+                        )
                         clip = true
                     }
                     .background(MaterialTheme.colorScheme.surfaceVariant),
@@ -384,17 +380,24 @@ private class ClipPathCache {
     }
 }
 
-private class InterpolatedRoundedShape(
+/**
+ * Rounded rectangle outline interpolating between [startCorner] and [endCorner].
+ *
+ * Kept as a `data class` parameterized by per-frame [progress] so Compose's
+ * `ReusableGraphicsLayerScope` observes a non-equal `Shape` value on each
+ * animation frame and invalidates `Fields.Shape` to re-run [createOutline].
+ */
+internal data class InterpolatedRoundedShape(
     private val startCorner: Dp,
     private val endCorner: Dp,
-    private val fractionProvider: () -> Float,
+    private val progress: Float,
 ) : Shape {
     override fun createOutline(
         size: Size,
         layoutDirection: LayoutDirection,
         density: Density,
     ): Outline {
-        val f = fractionProvider().coerceIn(0f, 1f)
+        val f = progress.coerceIn(0f, 1f)
         val radiusPx = with(density) { lerpDp(startCorner, endCorner, f).toPx() }
         return if (radiusPx <= 0f) {
             Outline.Rectangle(Rect(Offset.Zero, size))

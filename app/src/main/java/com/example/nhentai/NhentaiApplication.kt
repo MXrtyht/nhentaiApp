@@ -10,14 +10,11 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.request.crossfade
-import com.example.nhentai.data.local.download.DownloadPaths
-import com.example.nhentai.data.local.download.totalDownloadedBytesBlocking
 import com.example.nhentai.data.preferences.StorageLimit
 import com.example.nhentai.data.preferences.StoragePreferences
 import com.example.nhentai.data.storage.DiskCacheBudgetResolver
 import com.example.nhentai.di.AppStartup
 import dagger.hilt.android.HiltAndroidApp
-import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 import java.io.File
@@ -46,9 +43,6 @@ class NhentaiApplication :
 
     @Inject
     lateinit var storagePreferences: StoragePreferences
-
-    @Inject
-    lateinit var downloadPaths: DownloadPaths
 
     /**
      * Builds the download workers with Hilt.
@@ -101,17 +95,22 @@ class NhentaiApplication :
      * device partition's total capacity and remaining free space so it evicts
      * oldest entries smoothly instead of growing past the configured cap and
      * getting wiped all at once on cold start.
+     *
+     * Reads [StoragePreferences.cachedLimit] and [StoragePreferences.cachedDownloadedBytes]
+     * from non-blocking snapshots and passes `existingCacheBytes = 0L` so cold-start
+     * `ImageLoader` construction never blocks the main thread on DataStore I/O or
+     * directory walks.
      */
     internal fun resolveDiskCacheMaxBytes(cacheDirFile: File): Long {
         val configuredLimit = runCatching {
-            runBlocking { storagePreferences.currentLimit() }
+            storagePreferences.cachedLimit()
         }.getOrDefault(StorageLimit.Default)
 
         val downloadedBytes = if (configuredLimit.isUnlimited) {
             0L
         } else {
             runCatching {
-                downloadPaths.totalDownloadedBytesBlocking()
+                storagePreferences.cachedDownloadedBytes()
             }.getOrDefault(0L)
         }
 
@@ -119,6 +118,7 @@ class NhentaiApplication :
             configuredLimit = configuredLimit,
             downloadedBytes = downloadedBytes,
             cacheDirFile = cacheDirFile,
+            existingCacheBytes = 0L,
         )
         Log.i(
             TAG,

@@ -82,10 +82,16 @@ class StorageQuota @Inject constructor(
     private val preferences: StoragePreferences,
 ) {
 
-    /** Current usage, measured from disk. Walks the trees, so it belongs off the main thread. */
+    /**
+     * Current usage, measured from disk. Walks the trees, so it belongs off the main thread.
+     * Also refreshes [StoragePreferences.updateCachedDownloadedBytes] so future cold starts
+     * can compute the disk cache budget without blocking on a directory walk.
+     */
     suspend fun measure(): StorageUsage = withContext(Dispatchers.IO) {
+        val downloaded = paths.totalDownloadedBytes()
+        preferences.updateCachedDownloadedBytes(downloaded)
         StorageUsage(
-            downloadsBytes = paths.totalDownloadedBytes(),
+            downloadsBytes = downloaded,
             imageCacheBytes = imageCacheBytes(),
         )
     }

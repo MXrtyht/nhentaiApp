@@ -42,6 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.onSizeChanged
@@ -102,39 +104,16 @@ fun FavoritesRoute(
     // is written once and read afterwards, not continuously.
     var showSearchDialog by rememberSaveable { mutableStateOf(false) }
 
-    // Scroll drives the bottom bar, exactly as on Home.
+    // Pixel scroll deltas come from `chrome.nestedScrollConnection` attached to the
+    // grid; this effect attaches the animation scope and settles the chrome once
+    // scrolling stops.
     LaunchedEffect(gridState) {
         chrome.attachScope(this)
 
-        launch {
-            snapshotFlow { gridState.isScrollInProgress }.collect { inProgress ->
-                if (!inProgress) {
-                    chrome.settle(atTop = !gridState.canScrollBackward)
-                }
+        snapshotFlow { gridState.isScrollInProgress }.collect { inProgress ->
+            if (!inProgress) {
+                chrome.settle(atTop = !gridState.canScrollBackward)
             }
-        }
-
-        var lastOffset = gridState.firstVisibleItemScrollOffset
-        var lastIndex = gridState.firstVisibleItemIndex
-
-        snapshotFlow {
-            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
-        }.collect { (index, offset) ->
-            val delta = if (index != lastIndex) {
-                val rowHeight = gridState.layoutInfo.visibleItemsInfo
-                    .firstOrNull { it.index == index }
-                    ?.size
-                    ?.height
-                    ?.toFloat()
-                    ?: gridState.layoutInfo.viewportSize.height.toFloat()
-
-                (index - lastIndex) * rowHeight
-            } else {
-                (offset - lastOffset).toFloat()
-            }
-            lastIndex = index
-            lastOffset = offset
-            chrome.onScroll(delta)
         }
     }
 
@@ -226,6 +205,7 @@ fun FavoritesRoute(
             // The search button rides with the bottom bar: one fraction, one
             // animation, the same as on Home.
             chromeFraction = { chrome.fraction },
+            nestedScrollConnection = chrome.nestedScrollConnection,
             modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
         )
     }
@@ -271,6 +251,7 @@ private fun FavoritesContent(
     onRemoveTerm: (SearchToken) -> Unit,
     /** 1f = shown, 0f = scrolled away. Shared with the bottom bar. */
     chromeFraction: () -> Float = { 1f },
+    nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {},
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -424,7 +405,9 @@ private fun FavoritesContent(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(GalleryGridDefaults.COLUMNS),
                         state = gridState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(nestedScrollConnection),
                         // Read from one place so the skeleton, which is drawn by
                         // this same grid, cannot drift from it.
                         contentPadding = favoritesContentPadding,

@@ -82,7 +82,6 @@
     <string name="detail_cd_download">Download for offline reading</string>
     <string name="detail_cd_favorite">Add to favorites</string>
     <string name="detail_cd_unfavorite">Remove from favorites</string>
-    <string name="detail_switch_language">Tap to switch language</string>
     <string name="detail_cd_search_tags">Search these tags</string>
     <!-- Shown after a long press on the title -->
     <string name="detail_title_copied">Title copied</string>
@@ -179,7 +178,7 @@
     <!-- Settings: sections -->
     <string name="settings_section_about">About</string>
     <string name="settings_summary_account">Sign in, sessions and API keys</string>
-    <string name="settings_summary_personalization">Accent colour, theme, language and reader</string>
+    <string name="settings_summary_personalization">Theme, refresh rate, language and reader</string>
     <string name="settings_summary_storage">Downloads, cache and reading progress · limit %1$s</string>
     <string name="settings_summary_about">Version information</string>
     <string name="settings_section_storage">Storage</string>
@@ -208,8 +207,15 @@
     <string name="settings_update_dialog_accept">Download</string>
 
     <!-- Settings: personalization -->
+    <string name="settings_group_appearance">Appearance &amp; theme</string>
+    <string name="settings_group_display_language">Display &amp; language</string>
+    <string name="settings_group_reading_browsing">Reading &amp; browsing</string>
     <string name="settings_accent_title">Accent colour</string>
     <string name="settings_accent_desc">Everything else is derived from it, so the app stays readable.</string>
+    <string name="settings_refresh_rate_title">Screen refresh rate</string>
+    <string name="settings_refresh_rate_desc">Keep the system default for dynamic refresh rate, or prefer a fixed refresh rate.</string>
+    <string name="settings_refresh_rate_system">System default</string>
+    <string name="settings_refresh_rate_hz">%1$d Hz</string>
     <string name="settings_language_title">Language</string>
     <string name="settings_language_desc">Only the app itself changes. Gallery titles and tag names stay as uploaded.</string>
     <string name="settings_appearance_title">Appearance</string>
@@ -226,6 +232,9 @@
     <string name="settings_search_filter_desc">Apply the home feed\'s filter to searches too, and show its funnel on the search screen.</string>
 
     <!-- Settings: storage -->
+    <string name="settings_group_storage_quota">Storage quota</string>
+    <string name="settings_group_download_behavior">Download behaviour</string>
+    <string name="settings_group_storage_cleanup">Data cleanup</string>
     <string name="storage_msg_cache_cleared">Image cache cleared</string>
     <string name="storage_msg_progress_cleared">Reading progress cleared</string>
     <string name="storage_msg_downloads_deleted">All downloads deleted</string>

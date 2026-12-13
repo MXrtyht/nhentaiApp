@@ -980,27 +980,15 @@ private fun CoverSection(
                 color = OnScrimPrimary,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
-                // A long press rather than a selection handle: the title is a
-                // single line of text the user wants in another app, not a body
-                // they are editing. Making it selectable would put handles and a
-                // floating toolbar over the artwork every time the scrim was
-                // touched, for a copy that is the only thing anyone does with it.
+                // Tapping toggles between Japanese and English titles when both are
+                // available; long-pressing copies the currently displayed title
+                // directly without showing selection handles or a floating toolbar
+                // over the cover artwork.
                 modifier = Modifier.combinedClickable(
-                    onClick = {},
+                    onClick = { if (canToggleJapanese) onToggleJapaneseTitle() },
                     onLongClick = onCopyTitle,
                 ),
             )
-
-            if (canToggleJapanese) {
-                Text(
-                    text = stringResource(R.string.detail_switch_language),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = OnScrimSecondary,
-                    modifier = Modifier
-                        .padding(top = 4.dp)
-                        .clickable(onClick = onToggleJapaneseTitle),
-                )
-            }
         }
     }
 }
@@ -1436,9 +1424,6 @@ private sealed interface ReadLabel {
 
 /** Text colour for content drawn over the cover's dark scrim. */
 private val OnScrimPrimary = Color(0xFFFFFFFF)
-
-/** Secondary text over the same scrim. */
-private val OnScrimSecondary = Color(0xCCFFFFFF)
 
 /**
  * Entrance shared by every floating button glyph: grows out of its own centre.

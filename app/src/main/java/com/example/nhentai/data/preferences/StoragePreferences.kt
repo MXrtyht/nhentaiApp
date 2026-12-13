@@ -1,6 +1,7 @@
 package com.example.nhentai.data.preferences
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -89,20 +90,68 @@ class StoragePreferences @Inject constructor(
 
     private val dataStore = context.storageDataStore
 
+    private val snapshotPrefs: SharedPreferences? =
+        runCatching {
+            context.getSharedPreferences(SNAPSHOT_PREFS_NAME, Context.MODE_PRIVATE)
+        }.getOrNull()
+
+    @Volatile
+    private var cachedLimitValue: StorageLimit =
+        snapshotPrefs
+            ?.getLong(KEY_CACHED_LIMIT_BYTES, StorageLimit.Default.bytes)
+            ?.let(StorageLimit::fromBytes)
+            ?: StorageLimit.Default
+
+    @Volatile
+    private var cachedDownloadedBytesValue: Long =
+        (snapshotPrefs?.getLong(KEY_CACHED_DOWNLOADED_BYTES, 0L) ?: 0L).coerceAtLeast(0L)
+
     val limit: Flow<StorageLimit> = dataStore.data
         .catch { throwable ->
             if (throwable is IOException) emit(emptyPreferences()) else throw throwable
         }
         .map { prefs ->
-            StorageLimit.fromBytes(prefs[KEY_LIMIT_BYTES] ?: StorageLimit.Default.bytes)
+            val resolved = StorageLimit.fromBytes(prefs[KEY_LIMIT_BYTES] ?: StorageLimit.Default.bytes)
+            syncCachedLimit(resolved)
+            resolved
         }
 
     suspend fun setLimit(limit: StorageLimit) {
+        syncCachedLimit(limit)
         dataStore.edit { it[KEY_LIMIT_BYTES] = limit.bytes }
     }
 
     /** The current limit, read once. */
     suspend fun currentLimit(): StorageLimit = limit.first()
+
+    /**
+     * Non-blocking snapshot of the configured [StorageLimit] for cold-start initialization
+     * on the main thread (where DataStore / disk walks must not block).
+     */
+    fun cachedLimit(): StorageLimit = cachedLimitValue
+
+    /**
+     * Non-blocking snapshot of total downloaded gallery bytes last observed on a worker thread.
+     */
+    fun cachedDownloadedBytes(): Long = cachedDownloadedBytesValue.coerceAtLeast(0L)
+
+    /** Records the latest measured download footprint asynchronously for future cold starts. */
+    fun updateCachedDownloadedBytes(bytes: Long) {
+        val normalized = bytes.coerceAtLeast(0L)
+        if (cachedDownloadedBytesValue == normalized) return
+        cachedDownloadedBytesValue = normalized
+        snapshotPrefs?.edit()
+            ?.putLong(KEY_CACHED_DOWNLOADED_BYTES, normalized)
+            ?.apply()
+    }
+
+    private fun syncCachedLimit(limit: StorageLimit) {
+        if (cachedLimitValue == limit) return
+        cachedLimitValue = limit
+        snapshotPrefs?.edit()
+            ?.putLong(KEY_CACHED_LIMIT_BYTES, limit.bytes)
+            ?.apply()
+    }
 
     val pauseDownloadsOnLowBattery: Flow<Boolean> = dataStore.data
         .catch { throwable ->
@@ -121,6 +170,9 @@ class StoragePreferences @Inject constructor(
         pauseDownloadsOnLowBattery.first()
 
     private companion object {
+        const val SNAPSHOT_PREFS_NAME = "storage_preferences_snapshot"
+        const val KEY_CACHED_LIMIT_BYTES = "cached_storage_limit_bytes"
+        const val KEY_CACHED_DOWNLOADED_BYTES = "cached_downloaded_bytes"
         val KEY_LIMIT_BYTES = longPreferencesKey("storage_limit_bytes")
         val KEY_PAUSE_DOWNLOADS_ON_LOW_BATTERY =
             booleanPreferencesKey("pause_downloads_on_low_battery")

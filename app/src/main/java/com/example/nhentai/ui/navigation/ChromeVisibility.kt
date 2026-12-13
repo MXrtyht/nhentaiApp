@@ -10,6 +10,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -22,10 +25,10 @@ import kotlinx.coroutines.launch
  * up brings it back. The value is a plain `0f..1f` fraction rather than a boolean
  * so the bar can fade and slide continuously instead of popping.
  *
- * Deliberately *not* driven by `LazyGridState` observers: the grid is inside a
- * paging source and its state is not reachable from the scaffold. The screen
- * reports scroll deltas instead, which keeps this class independent of any
- * particular list implementation.
+ * Receives exact pixel scroll deltas directly from scrollable containers via
+ * [nestedScrollConnection] (keeping this class independent of any particular
+ * list implementation without relying on index-based delta estimates) and
+ * settles cleanly to shown or hidden via [settle] once scrolling stops.
  */
 @Stable
 class ChromeVisibility {
@@ -85,10 +88,26 @@ class ChromeVisibility {
     }
 
     /**
-     * Feeds a scroll delta in pixels.
-     *
-     * A small accumulator prevents jitter: tiny scrolls (a few px) are ignored,
-     * so the bar does not flicker while the user rests a finger on the screen.
+     * Connects directly to a scrollable container (such as `LazyVerticalGrid`)
+     * via `Modifier.nestedScroll` so [onScroll] receives exact pixel deltas
+     * rather than index-based estimates that spike across row boundaries.
+     */
+    val nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {
+        override fun onPostScroll(
+            consumed: Offset,
+            available: Offset,
+            source: NestedScrollSource,
+        ): Offset {
+            if (consumed.y != 0f) {
+                onScroll(-consumed.y)
+            }
+            return Offset.Zero
+        }
+    }
+
+    /**
+     * Feeds a continuous scroll delta in pixels, updating [fraction] directly in
+     * proportion to [TRAVEL_PX] with no threshold accumulator gate.
      */
     fun onScroll(deltaPx: Float) {
         if (suppressScroll) return

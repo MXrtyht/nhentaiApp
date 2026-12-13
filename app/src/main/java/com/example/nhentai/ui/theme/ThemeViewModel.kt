@@ -62,4 +62,8 @@ class ThemeViewModel @Inject constructor(
     fun setNeutralSurfaces(enabled: Boolean) {
         viewModelScope.launch { preferences.setNeutralSurfaces(enabled) }
     }
+
+    fun setPreferredRefreshRateHz(hz: Int) {
+        viewModelScope.launch { preferences.setPreferredRefreshRateHz(hz) }
+    }
 }

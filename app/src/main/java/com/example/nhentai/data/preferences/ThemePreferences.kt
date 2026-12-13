@@ -57,15 +57,20 @@ data class ThemeSettings(
      * feel like it belongs to the app rather than being painted on top of it.
      */
     val neutralSurfaces: Boolean = false,
+    /**
+     * Preferred display refresh rate in Hz, or `0` to follow the system default.
+     */
+    val preferredRefreshRateHz: Int = 0,
 )
 
 /**
- * Stores the user's theme choices.
+ * Stores the user's theme and display preferences: [ThemeSettings.accent],
+ * [ThemeSettings.mode], [ThemeSettings.neutralSurfaces], and
+ * [ThemeSettings.preferredRefreshRateHz].
  *
- * Only the accent and the mode are stored; every other colour is computed from
- * them on each composition. Storing the whole scheme would mean migrating it by
- * hand whenever an algorithm changed, and would let a stale file disagree with what
- * the derivation produces.
+ * The full Material colour scheme is still derived from those inputs on each
+ * composition rather than persisted directly, so palette algorithm updates take
+ * effect immediately without migrating stored files.
  */
 @Singleton
 class ThemePreferences @Inject constructor(
@@ -85,6 +90,7 @@ class ThemePreferences @Inject constructor(
                     ?: DefaultAccent,
                 mode = ThemeMode.fromName(prefs[KEY_MODE]),
                 neutralSurfaces = prefs[KEY_NEUTRAL_SURFACES] ?: false,
+                preferredRefreshRateHz = prefs[KEY_REFRESH_RATE_HZ] ?: 0,
             )
         }
 
@@ -100,10 +106,15 @@ class ThemePreferences @Inject constructor(
         dataStore.edit { it[KEY_NEUTRAL_SURFACES] = enabled }
     }
 
+    suspend fun setPreferredRefreshRateHz(hz: Int) {
+        dataStore.edit { it[KEY_REFRESH_RATE_HZ] = hz.coerceAtLeast(0) }
+    }
+
     private companion object {
         val KEY_ACCENT = intPreferencesKey("accent_argb")
         val KEY_MODE = stringPreferencesKey("theme_mode")
         val KEY_NEUTRAL_SURFACES = androidx.datastore.preferences.core
             .booleanPreferencesKey("neutral_surfaces")
+        val KEY_REFRESH_RATE_HZ = intPreferencesKey("preferred_refresh_rate_hz")
     }
 }

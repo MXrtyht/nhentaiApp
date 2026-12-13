@@ -82,7 +82,6 @@
     <string name="detail_cd_download">下载以便离线阅读</string>
     <string name="detail_cd_favorite">加入收藏</string>
     <string name="detail_cd_unfavorite">取消收藏</string>
-    <string name="detail_switch_language">点击切换语言</string>
     <string name="detail_cd_search_tags">搜索选中的标签</string>
     <string name="detail_title_copied">已复制标题</string>
     <string name="detail_section_pages">页面</string>
@@ -175,7 +174,7 @@
     <!-- Settings: sections -->
     <string name="settings_section_about">关于</string>
     <string name="settings_summary_account">登录、会话与 API Key</string>
-    <string name="settings_summary_personalization">强调色、主题、语言与阅读器</string>
+    <string name="settings_summary_personalization">主题、刷新率、语言与阅读器</string>
     <string name="settings_summary_storage">下载、缓存与阅读进度 · 上限 %1$s</string>
     <string name="settings_summary_about">版本信息</string>
     <string name="settings_section_storage">存储</string>
@@ -203,8 +202,15 @@
     <string name="settings_update_dialog_accept">下载</string>
 
     <!-- Settings: personalization -->
+    <string name="settings_group_appearance">外观与主题</string>
+    <string name="settings_group_display_language">显示与语言</string>
+    <string name="settings_group_reading_browsing">阅读与浏览</string>
     <string name="settings_accent_title">主题色</string>
     <string name="settings_accent_desc">其余颜色都由它派生，因此应用始终清晰可读。</string>
+    <string name="settings_refresh_rate_title">屏幕刷新率</string>
+    <string name="settings_refresh_rate_desc">保持系统默认（支持动态刷新率调度），或指定期望的固定刷新率。</string>
+    <string name="settings_refresh_rate_system">系统默认</string>
+    <string name="settings_refresh_rate_hz">%1$d Hz</string>
     <string name="settings_language_title">语言</string>
     <string name="settings_language_desc">仅改变应用界面。画廊标题和标签名保持上传时的原样。</string>
     <string name="settings_appearance_title">外观</string>
@@ -221,6 +227,9 @@
     <string name="settings_search_filter_desc">搜索时也带上首页的筛选条件，并在搜索页显示漏斗按钮。</string>
 
     <!-- Settings: storage -->
+    <string name="settings_group_storage_quota">空间配额</string>
+    <string name="settings_group_download_behavior">下载策略</string>
+    <string name="settings_group_storage_cleanup">数据清理</string>
     <string name="storage_msg_cache_cleared">图片缓存已清除</string>
     <string name="storage_msg_progress_cleared">阅读进度已清除</string>
     <string name="storage_msg_downloads_deleted">已删除所有下载</string>

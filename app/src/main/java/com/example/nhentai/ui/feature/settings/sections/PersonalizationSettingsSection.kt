@@ -1,6 +1,10 @@
 package com.example.nhentai.ui.feature.settings.sections
 
+import android.content.Context
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -9,16 +13,19 @@ import androidx.compose.material.icons.outlined.Brightness4
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.nhentai.R
@@ -30,13 +37,14 @@ import com.example.nhentai.ui.common.displayLabel
 import com.example.nhentai.ui.feature.settings.components.SettingsDivider
 import com.example.nhentai.ui.feature.settings.components.SettingsRow
 import com.example.nhentai.ui.feature.settings.components.SettingsSection
+import kotlin.math.roundToInt
 
 /**
  * Preferences that change how the app looks and behaves.
  *
- * Everything here applies immediately -- there is no save button anywhere in
- * Settings, and a switch that silently waited to be confirmed would be the one
- * thing users would not think to check.
+ * Grouped into Appearance & Theme, Display & Language, and Reading & Browsing so
+ * related controls sit together instead of mixing visual styling with reader and
+ * search behaviour.
  */
 @Composable
 fun PersonalizationSettingsSection(
@@ -46,21 +54,20 @@ fun PersonalizationSettingsSection(
     onAccentChange: (Color) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onNeutralSurfacesChange: (Boolean) -> Unit,
+    onRefreshRateChange: (Int) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onPrefetchPageCountChange: (Int) -> Unit,
     onDimEnabledChange: (Boolean) -> Unit,
     onShowSearchFilterChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    // No title: the screen's own heading already says "Personalization".
-    SettingsSection(title = null, modifier = modifier) {
-        // Language first: it is the one setting that changes how every *other*
-        // row on this screen reads, so it belongs at the top rather than buried
-        // under the colours.
+    val supportedRefreshRates = rememberSupportedRefreshRates(theme.preferredRefreshRateHz)
+
+    // 1. Appearance & Theme: macro light/dark mode -> accent palette -> surface tinting.
+    SettingsSection(title = stringResource(R.string.settings_group_appearance)) {
         SettingsRow(
-            title = stringResource(R.string.settings_language_title),
-            description = stringResource(R.string.settings_language_desc),
-            icon = Icons.Outlined.Translate,
+            title = stringResource(R.string.settings_appearance_title),
+            description = stringResource(R.string.settings_appearance_desc),
+            icon = Icons.Outlined.Brightness4,
         )
 
         Row(
@@ -69,14 +76,12 @@ fun PersonalizationSettingsSection(
                 .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            AppLanguage.entries.forEach { option ->
+            ThemeMode.entries.forEach { mode ->
                 FilterChip(
-                    selected = language == option,
-                    onClick = { onLanguageChange(option) },
+                    selected = theme.mode == mode,
+                    onClick = { onThemeModeChange(mode) },
                     label = {
-                        // Each option names itself in its own language; see
-                        // `AppLanguage.displayLabel`.
-                        Text(option.displayLabel(), style = MaterialTheme.typography.labelLarge)
+                        Text(mode.displayLabel(), style = MaterialTheme.typography.labelLarge)
                     },
                 )
             }
@@ -109,31 +114,6 @@ fun PersonalizationSettingsSection(
         SettingsDivider()
 
         SettingsRow(
-            title = stringResource(R.string.settings_appearance_title),
-            description = stringResource(R.string.settings_appearance_desc),
-            icon = Icons.Outlined.Brightness4,
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ThemeMode.entries.forEach { mode ->
-                FilterChip(
-                    selected = theme.mode == mode,
-                    onClick = { onThemeModeChange(mode) },
-                    label = {
-                        Text(mode.displayLabel(), style = MaterialTheme.typography.labelLarge)
-                    },
-                )
-            }
-        }
-
-        SettingsDivider()
-
-        SettingsRow(
             title = stringResource(R.string.settings_neutral_title),
             description = stringResource(R.string.settings_neutral_desc),
             trailing = {
@@ -143,15 +123,75 @@ fun PersonalizationSettingsSection(
                 )
             },
         )
+    }
+
+    // 2. Display & Language: hardware frame-rate preference and UI locale.
+    SettingsSection(title = stringResource(R.string.settings_group_display_language)) {
+        SettingsRow(
+            title = stringResource(R.string.settings_refresh_rate_title),
+            description = stringResource(R.string.settings_refresh_rate_desc),
+            icon = Icons.Outlined.Speed,
+        )
+
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = theme.preferredRefreshRateHz == 0,
+                onClick = { onRefreshRateChange(0) },
+                label = {
+                    Text(
+                        text = stringResource(R.string.settings_refresh_rate_system),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                },
+            )
+            supportedRefreshRates.forEach { hz ->
+                FilterChip(
+                    selected = theme.preferredRefreshRateHz == hz,
+                    onClick = { onRefreshRateChange(hz) },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.settings_refresh_rate_hz, hz),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    },
+                )
+            }
+        }
 
         SettingsDivider()
 
-        // Sits directly under Appearance: it is the same kind of control -- how
-        // the screen looks -- but scoped to the reader rather than the whole app.
-        //
-        // A switch rather than a slider: the setting exists for one situation --
-        // reading in the dark -- and has one useful amount. See
-        // [ReaderSettings.dimEnabled].
+        SettingsRow(
+            title = stringResource(R.string.settings_language_title),
+            description = stringResource(R.string.settings_language_desc),
+            icon = Icons.Outlined.Translate,
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AppLanguage.entries.forEach { option ->
+                FilterChip(
+                    selected = language == option,
+                    onClick = { onLanguageChange(option) },
+                    label = {
+                        Text(option.displayLabel(), style = MaterialTheme.typography.labelLarge)
+                    },
+                )
+            }
+        }
+    }
+
+    // 3. Reading & Browsing: reader comfort, page prefetching, and search filtering.
+    SettingsSection(title = stringResource(R.string.settings_group_reading_browsing)) {
         SettingsRow(
             title = stringResource(R.string.settings_dim_title),
             description = stringResource(R.string.settings_dim_desc),
@@ -166,10 +206,6 @@ fun PersonalizationSettingsSection(
 
         SettingsDivider()
 
-        // A row of chips rather than a drop-down: there are four options and the
-        // whole point is to see which one is active without opening anything.
-        // "Off" is in this row rather than a separate switch, so the count shown
-        // is the count that will be used -- on any connection.
         SettingsRow(
             title = stringResource(R.string.settings_prefetch_count_title),
             description = if (settings.prefetchPageCount == 0) {
@@ -205,17 +241,6 @@ fun PersonalizationSettingsSection(
 
         SettingsDivider()
 
-        // Last in the section, because it is the only row about a screen other
-        // than the reader.
-        //
-        // A switch rather than a chip row: there are two states and no useful
-        // middle ground, and "off" is the absence of a button rather than a
-        // different count of one.
-        //
-        // On by default. The search box already accepts `language:`, `pages:`
-        // and `uploaded:` as syntax, so someone who writes queries by hand may
-        // not want a popup setting the same fields -- but a user who does not
-        // know the grammar has no way to filter at all without it.
         SettingsRow(
             title = stringResource(R.string.settings_search_filter_title),
             description = stringResource(R.string.settings_search_filter_desc),
@@ -230,5 +255,47 @@ fun PersonalizationSettingsSection(
     }
 }
 
+/**
+ * Resolves sorted integer refresh rates (in Hz) supported by the active display
+ * at its current physical resolution (`physicalWidth` x `physicalHeight`),
+ * falling back to [DEFAULT_REFRESH_RATES] when enumeration is unavailable and
+ * retaining [selectedHz] if it is not already present.
+ */
+@Composable
+private fun rememberSupportedRefreshRates(selectedHz: Int): List<Int> {
+    val context = LocalContext.current
+    return remember(context, selectedHz) {
+        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            context.display
+        } else {
+            @Suppress("DEPRECATION")
+            (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay
+        }
+        val detected = if (activeDisplay != null) {
+            val activeMode = activeDisplay.mode
+            val sameResModes = activeDisplay.supportedModes.filter { mode ->
+                mode.physicalWidth == activeMode.physicalWidth &&
+                    mode.physicalHeight == activeMode.physicalHeight
+            }
+            val modes = sameResModes.ifEmpty { activeDisplay.supportedModes.toList() }
+            modes.map { it.refreshRate.roundToInt() }
+                .filter { it > 0 }
+                .distinct()
+                .sorted()
+        } else {
+            emptyList()
+        }
+        val base = detected.ifEmpty { DEFAULT_REFRESH_RATES }
+        if (selectedHz > 0 && selectedHz !in base) {
+            (base + selectedHz).sorted()
+        } else {
+            base
+        }
+    }
+}
+
 /** Page counts offered by the prefetch chips. Zero disables prefetching. */
 private val PREFETCH_OPTIONS = listOf(0, 1, 2, 3)
+
+/** Fallback refresh rates if display mode enumeration is unavailable. */
+private val DEFAULT_REFRESH_RATES = listOf(60, 90, 120)

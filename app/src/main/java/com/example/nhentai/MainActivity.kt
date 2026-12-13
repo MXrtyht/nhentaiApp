@@ -2,12 +2,14 @@ package com.example.nhentai
 
 import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
@@ -21,6 +23,7 @@ import com.example.nhentai.ui.theme.ProvideLocalizedResources
 import com.example.nhentai.ui.theme.ThemeViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Single activity host. Navigation destinations live in [NhentaiApp].
@@ -33,9 +36,15 @@ import java.util.Locale
  * is why the app does not opt into `OnBackInvokedCallback` at the activity level.
  * Instead the gesture is routed to Compose's back dispatcher, where the NavHost's
  * fade runs.
+ *
+ * Also applies the user's preferred display refresh rate to the window both
+ * whenever the preference changes and on [onResume] (so returning from system
+ * settings or background restores the requested mode).
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    private var latestPreferredRefreshRateHz: Int = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Edge to edge, with a different treatment per bar.
@@ -67,6 +76,11 @@ class MainActivity : ComponentActivity() {
             // one currently on top.
             val themeViewModel: ThemeViewModel = hiltViewModel()
             val themeSettings by themeViewModel.settings.collectAsStateWithLifecycle()
+
+            LaunchedEffect(themeSettings.preferredRefreshRateHz) {
+                latestPreferredRefreshRateHz = themeSettings.preferredRefreshRateHz
+                applyPreferredRefreshRate(themeSettings.preferredRefreshRateHz)
+            }
 
             // The language lives here for the same reason, and one more.
             //
@@ -101,6 +115,49 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyPreferredRefreshRate(latestPreferredRefreshRateHz)
+    }
+
+    /**
+     * Requests a window display mode matching [targetHz] at the active display's
+     * current physical resolution (`physicalWidth` x `physicalHeight`), or sets
+     * `preferredDisplayModeId = 0` when [targetHz] `<= 0` so the system resumes
+     * default dynamic refresh-rate scheduling.
+     */
+    private fun applyPreferredRefreshRate(targetHz: Int) {
+        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        } ?: return
+
+        val targetModeId = if (targetHz <= 0) {
+            0
+        } else {
+            val activeMode = activeDisplay.mode
+            val sameResolutionModes = activeDisplay.supportedModes.filter { mode ->
+                mode.physicalWidth == activeMode.physicalWidth &&
+                    mode.physicalHeight == activeMode.physicalHeight
+            }
+            val candidates = sameResolutionModes.ifEmpty {
+                activeDisplay.supportedModes.toList()
+            }
+            candidates
+                .minByOrNull { abs(it.refreshRate - targetHz.toFloat()) }
+                ?.modeId
+                ?: 0
+        }
+
+        val params = window.attributes
+        if (params.preferredDisplayModeId != targetModeId) {
+            params.preferredDisplayModeId = targetModeId
+            window.attributes = params
         }
     }
 

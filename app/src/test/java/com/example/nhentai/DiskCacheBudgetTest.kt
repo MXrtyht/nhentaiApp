@@ -1,17 +1,12 @@
 package com.example.nhentai
 
-import com.example.nhentai.data.local.download.DownloadPaths
-import com.example.nhentai.data.local.download.totalDownloadedBytesBlocking
 import com.example.nhentai.data.preferences.StorageLimit
 import com.example.nhentai.data.preferences.StoragePreferences
 import com.example.nhentai.data.storage.DiskCacheBudgetResolver
 import com.example.nhentai.data.storage.DiskCacheConstraintSource
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
-import org.junit.After
+import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -25,23 +20,14 @@ class DiskCacheBudgetTest {
     val tempFolder = TemporaryFolder()
 
     private lateinit var storagePreferences: StoragePreferences
-    private lateinit var downloadPaths: DownloadPaths
     private lateinit var app: NhentaiApplication
 
     @Before
     fun setUp() {
-        mockkStatic("com.example.nhentai.data.local.download.DownloadMetaStoreKt")
         storagePreferences = mockk()
-        downloadPaths = mockk()
         app = NhentaiApplication().apply {
             this.storagePreferences = this@DiskCacheBudgetTest.storagePreferences
-            this.downloadPaths = this@DiskCacheBudgetTest.downloadPaths
         }
-    }
-
-    @After
-    fun tearDown() {
-        unmockkStatic("com.example.nhentai.data.local.download.DownloadMetaStoreKt")
     }
 
     private fun fakeCacheDir(
@@ -60,37 +46,38 @@ class DiskCacheBudgetTest {
 
     @Test
     fun `unlimited storage limit caps disk cache at 6 GiB when device disk allows`() {
-        coEvery { storagePreferences.currentLimit() } returns StorageLimit.Unlimited
+        every { storagePreferences.cachedLimit() } returns StorageLimit.Unlimited
         // 256 GiB disk -> 3% is 7.68 GiB, so Unlimited budgetCap (6 GiB) wins
         val cacheDir = fakeCacheDir(parentTotalSpaceBytes = 256L * 1024 * 1024 * 1024)
 
         val resolved = app.resolveDiskCacheMaxBytes(cacheDir)
 
         assertEquals(6L * 1024 * 1024 * 1024, resolved)
+        verify(exactly = 0) { cacheDir.listFiles() }
     }
 
     @Test
     fun `higher finite storage tiers scale disk cache ceiling proportionally at 50 percent`() {
-        every { downloadPaths.totalDownloadedBytesBlocking() } returns 0L
+        every { storagePreferences.cachedDownloadedBytes() } returns 0L
         val cacheDir = fakeCacheDir(parentTotalSpaceBytes = 256L * 1024 * 1024 * 1024)
 
-        coEvery { storagePreferences.currentLimit() } returns StorageLimit.GB2
+        every { storagePreferences.cachedLimit() } returns StorageLimit.GB2
         assertEquals(1L * 1024 * 1024 * 1024, app.resolveDiskCacheMaxBytes(cacheDir))
 
-        coEvery { storagePreferences.currentLimit() } returns StorageLimit.GB4
+        every { storagePreferences.cachedLimit() } returns StorageLimit.GB4
         assertEquals(2L * 1024 * 1024 * 1024, app.resolveDiskCacheMaxBytes(cacheDir))
 
-        coEvery { storagePreferences.currentLimit() } returns StorageLimit.GB6
+        every { storagePreferences.cachedLimit() } returns StorageLimit.GB6
         assertEquals(3L * 1024 * 1024 * 1024, app.resolveDiskCacheMaxBytes(cacheDir))
 
-        coEvery { storagePreferences.currentLimit() } returns StorageLimit.GB10
+        every { storagePreferences.cachedLimit() } returns StorageLimit.GB10
         assertEquals(5L * 1024 * 1024 * 1024, app.resolveDiskCacheMaxBytes(cacheDir))
     }
 
     @Test
     fun `finite storage limit subtracts downloaded bytes from configured quota`() {
-        coEvery { storagePreferences.currentLimit() } returns StorageLimit.GB1 // 1024 MiB
-        every { downloadPaths.totalDownloadedBytesBlocking() } returns 400L * 1024 * 1024 // 400 MiB
+        every { storagePreferences.cachedLimit() } returns StorageLimit.GB1 // 1024 MiB
+        every { storagePreferences.cachedDownloadedBytes() } returns 400L * 1024 * 1024 // 400 MiB
         // Remaining budget = 624 MiB; 3% of 200 GiB = 6 GiB -> 624 MiB wins
         val cacheDir = fakeCacheDir(parentTotalSpaceBytes = 200L * 1024 * 1024 * 1024)
 
@@ -101,21 +88,21 @@ class DiskCacheBudgetTest {
 
     @Test
     fun `high tier subtracts downloaded bytes and respects scaled tier ceiling`() {
-        coEvery { storagePreferences.currentLimit() } returns StorageLimit.GB10 // 10 GiB -> 5 GiB ceiling
+        every { storagePreferences.cachedLimit() } returns StorageLimit.GB10 // 10 GiB -> 5 GiB ceiling
         // 3 GiB downloaded -> 7 GiB remaining -> clamped to 5 GiB tier ceiling
-        every { downloadPaths.totalDownloadedBytesBlocking() } returns 3L * 1024 * 1024 * 1024
+        every { storagePreferences.cachedDownloadedBytes() } returns 3L * 1024 * 1024 * 1024
         val cacheDir = fakeCacheDir(parentTotalSpaceBytes = 256L * 1024 * 1024 * 1024)
         assertEquals(5L * 1024 * 1024 * 1024, app.resolveDiskCacheMaxBytes(cacheDir))
 
         // 7 GiB downloaded -> 3 GiB remaining -> 3 GiB wins
-        every { downloadPaths.totalDownloadedBytesBlocking() } returns 7L * 1024 * 1024 * 1024
+        every { storagePreferences.cachedDownloadedBytes() } returns 7L * 1024 * 1024 * 1024
         assertEquals(3L * 1024 * 1024 * 1024, app.resolveDiskCacheMaxBytes(cacheDir))
     }
 
     @Test
     fun `clamps disk cache to 128 MiB floor when downloads exceed configured limit`() {
-        coEvery { storagePreferences.currentLimit() } returns StorageLimit.MB512
-        every { downloadPaths.totalDownloadedBytesBlocking() } returns 800L * 1024 * 1024
+        every { storagePreferences.cachedLimit() } returns StorageLimit.MB512
+        every { storagePreferences.cachedDownloadedBytes() } returns 800L * 1024 * 1024
         val cacheDir = fakeCacheDir(parentTotalSpaceBytes = 200L * 1024 * 1024 * 1024)
 
         val resolved = app.resolveDiskCacheMaxBytes(cacheDir)
@@ -125,8 +112,8 @@ class DiskCacheBudgetTest {
 
     @Test
     fun `caps disk cache at 3 percent of total space on smaller partitions`() {
-        coEvery { storagePreferences.currentLimit() } returns StorageLimit.GB10
-        every { downloadPaths.totalDownloadedBytesBlocking() } returns 0L
+        every { storagePreferences.cachedLimit() } returns StorageLimit.GB10
+        every { storagePreferences.cachedDownloadedBytes() } returns 0L
         // 20 GiB disk -> 3% is 614.4 MiB, which is smaller than 5 GiB budgetCap
         val totalSpace = 20L * 1024 * 1024 * 1024
         val cacheDir = fakeCacheDir(parentTotalSpaceBytes = totalSpace)
@@ -138,8 +125,8 @@ class DiskCacheBudgetTest {
 
     @Test
     fun `caps disk cache at 25 percent of remaining free space when device storage is tight`() {
-        coEvery { storagePreferences.currentLimit() } returns StorageLimit.GB10
-        every { downloadPaths.totalDownloadedBytesBlocking() } returns 0L
+        every { storagePreferences.cachedLimit() } returns StorageLimit.GB10
+        every { storagePreferences.cachedDownloadedBytes() } returns 0L
         // 256 GiB partition, but only 1 GiB free -> 25% is 256 MiB
         val cacheDir = fakeCacheDir(
             parentTotalSpaceBytes = 256L * 1024 * 1024 * 1024,
@@ -152,15 +139,16 @@ class DiskCacheBudgetTest {
     }
 
     @Test
-    fun `falls back cleanly when preferences or disk walk throw`() {
-        coEvery { storagePreferences.currentLimit() } throws IllegalStateException("datastore error")
-        every { downloadPaths.totalDownloadedBytesBlocking() } throws RuntimeException("io error")
+    fun `falls back cleanly when snapshot reads throw and never walks cache directory`() {
+        every { storagePreferences.cachedLimit() } throws IllegalStateException("snapshot error")
+        every { storagePreferences.cachedDownloadedBytes() } throws RuntimeException("snapshot error")
         // Default limit is GB2 (2 GiB) -> 1 GiB; unknown totalSpace/usableSpace (0L) falls back to budgetCap
         val cacheDir = fakeCacheDir(parentTotalSpaceBytes = 0L, parentUsableSpaceBytes = 0L)
 
         val resolved = app.resolveDiskCacheMaxBytes(cacheDir)
 
         assertEquals(1024L * 1024 * 1024, resolved)
+        verify(exactly = 0) { cacheDir.listFiles() }
     }
 
     @Test

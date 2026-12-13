@@ -121,6 +121,7 @@ class StorageViewModel @Inject constructor(
 
             val snapshot = withContext(Dispatchers.IO) {
                 val (totalBytes, count) = downloadRepository.diskUsageSummary()
+                storagePreferences.updateCachedDownloadedBytes(totalBytes)
                 val tracked = readingProgress.trackedCount()
                 val diskCache = SingletonImageLoader.get(context).diskCache
                 val cacheBytes = diskCache?.size ?: 0L

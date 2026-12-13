@@ -36,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -125,43 +127,15 @@ fun HomeRoute(
 
     // Hide the bottom bar and the tab row while scrolling so the artwork gets the
     // full screen. The scope is handed to ChromeVisibility so it can animate the
-    // transition instead of snapping between states.
+    // transition instead of snapping between states; actual scroll deltas arrive
+    // via [ChromeVisibility.nestedScrollConnection] attached to the grid.
     LaunchedEffect(gridState) {
         chrome.attachScope(this)
 
-        launch {
-            snapshotFlow { gridState.isScrollInProgress }.collect { inProgress ->
-                if (!inProgress) {
-                    chrome.settle(atTop = !gridState.canScrollBackward)
-                }
+        snapshotFlow { gridState.isScrollInProgress }.collect { inProgress ->
+            if (!inProgress) {
+                chrome.settle(atTop = !gridState.canScrollBackward)
             }
-        }
-
-        var lastOffset = gridState.firstVisibleItemScrollOffset
-        var lastIndex = gridState.firstVisibleItemIndex
-
-        snapshotFlow {
-            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
-        }.collect { (index, offset) ->
-            val delta = if (index != lastIndex) {
-                // Measure the row the list actually uses instead of assuming a
-                // fixed height. A hard-coded value breaks as soon as the column
-                // count, card aspect ratio, or screen size changes, which makes
-                // scroll direction detection unreliable on other devices.
-                val rowHeight = gridState.layoutInfo.visibleItemsInfo
-                    .firstOrNull { it.index == index }
-                    ?.size
-                    ?.height
-                    ?.toFloat()
-                    ?: gridState.layoutInfo.viewportSize.height.toFloat()
-
-                (index - lastIndex) * rowHeight
-            } else {
-                (offset - lastOffset).toFloat()
-            }
-            lastIndex = index
-            lastOffset = offset
-            chrome.onScroll(delta)
         }
     }
 
@@ -251,6 +225,7 @@ fun HomeRoute(
             // The buttons ride with the bottom bar: one fraction, one animation,
             // all of them out of the way while reading and all back on the way up.
             chromeFraction = { chrome.fraction },
+            nestedScrollConnection = chrome.nestedScrollConnection,
             onFilterClick = { showFilterSheet = true },
         )
 
@@ -302,6 +277,7 @@ private fun HomeContent(
     gridState: LazyGridState = rememberLazyGridState(),
     /** 1f = shown, 0f = scrolled away. Shared with the bottom bar. */
     chromeFraction: () -> Float = { 1f },
+    nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {},
     onFilterClick: () -> Unit = {},
 ) {
     // Status-bar height in dp, read once per composition instead of applying an
@@ -389,7 +365,9 @@ private fun HomeContent(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(GalleryGridDefaults.COLUMNS),
                 state = gridState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(nestedScrollConnection),
                 contentPadding = gridContentPadding,
                 horizontalArrangement = Arrangement.spacedBy(GRID_SPACING),
                 verticalArrangement = Arrangement.spacedBy(GRID_SPACING),
@@ -428,7 +406,9 @@ private fun HomeContent(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(GalleryGridDefaults.COLUMNS),
                 state = gridState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(nestedScrollConnection),
                 // Hoisted above so the loading skeleton reserves the same space;
                 // see `gridContentPadding`.
                 contentPadding = gridContentPadding,

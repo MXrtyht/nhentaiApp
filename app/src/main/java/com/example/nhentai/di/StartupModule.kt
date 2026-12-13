@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.work.WorkManager
+import coil3.SingletonImageLoader
 import com.example.nhentai.data.repository.AuthRepositoryImpl
 import com.example.nhentai.data.storage.QuotaCheck
 import com.example.nhentai.data.storage.StorageQuota
@@ -38,6 +39,13 @@ class AppStartup @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     fun initialize() {
+        // Pre-warm Coil's SingletonImageLoader (including DiskCache journal open)
+        // on Dispatchers.IO so the first AsyncImage on the main thread gets an
+        // already-initialized loader rather than touching the cache journal on draw.
+        scope.launch(Dispatchers.IO) {
+            runCatching { SingletonImageLoader.get(context) }
+        }
+
         // A downloaded update APK is dead weight the moment the installer is done
         // with it, and neither outcome can be observed at that moment: a
         // successful install kills this process, and whether the user cancelled
