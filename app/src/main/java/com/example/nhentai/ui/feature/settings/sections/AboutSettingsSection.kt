@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.nhentai.R
 import com.example.nhentai.domain.model.UpdateInfo
+import com.example.nhentai.ui.common.trackUserActivity
 import com.example.nhentai.ui.feature.settings.UpdateError
 import com.example.nhentai.ui.feature.settings.UpdateState
 import com.example.nhentai.ui.feature.settings.components.SettingsRow
@@ -249,6 +250,7 @@ private fun UpdateOfferDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDecline,
+        modifier = Modifier.trackUserActivity(),
         title = {
             Text(stringResource(R.string.settings_update_dialog_title, update.versionName))
         },

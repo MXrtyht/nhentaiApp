@@ -86,6 +86,7 @@ import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.component.LocalBannerQueue
+import com.example.nhentai.ui.common.LocalReaderRefreshRateScope
 import com.example.nhentai.ui.common.LocalStatusBarScrimState
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -159,6 +160,7 @@ fun ReaderRoute(
     // [StatusBarScrimState] for what goes wrong with the obvious approach.
     val scrimState = LocalStatusBarScrimState.current
     if (uiState.isImmersive) scrimState.HiddenWhileComposed()
+    LocalReaderRefreshRateScope.current.ActiveWhileComposed()
 
     Box(modifier = modifier.fillMaxSize()) {
         when {

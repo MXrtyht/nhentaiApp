@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nhentai.R
 import com.example.nhentai.domain.search.SearchQueryParser
 import com.example.nhentai.domain.search.SuggestionQuery
+import com.example.nhentai.ui.common.trackUserActivity
 import com.example.nhentai.ui.feature.search.SearchField
 import com.example.nhentai.ui.feature.search.SearchHintBlock
 import com.example.nhentai.ui.feature.search.SearchSuggestionsPanel
@@ -106,6 +107,7 @@ fun SearchQueryDialog(
             suggestions.clear()
             onDismiss()
         },
+        modifier = Modifier.trackUserActivity(),
         title = { Text(stringResource(R.string.search_dialog_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -18,7 +18,7 @@
 - **阅读器**：连续纵向滚动、围绕手势中心双指缩放、单页加载失败点击重试、0–3 页增量滑窗磁盘预取（150 ms 滚动停稳后触发，保留窗口内重叠在途请求、省电模式暂停、计费网络上限 1 页）、离线阅读并发解析图片头宽高比（`Semaphore(8)`）、单通道 `ColorMatrix` 暗角护眼、关闭时自动保存阅读进度（100 条 LRU，前 3 页不误记），以及点击切换沉浸模式。
 - **离线下载**：按作品粒度后台任务逐页下载，全局限流防 429，支持断点续传、可选低电量自动暂停下载与纯离线浏览。
 - **账号功能**：支持登录、收藏夹（含爱心中空放大镜搜索与胶囊过滤）、设备会话管理与 API Key 管理。
-- **设置与更新**：二级分区导航（外观与主题、显示与语言、阅读与浏览；空间配额、下载策略、数据清理），支持明暗模式、主题色与纯黑 OLED 中性暗色、屏幕刷新率偏好（系统默认 / 固定 Hz 档位）、存储上限与图片缓存动态配额/受限来源展示、低电量暂停下载、缓存清理、中英界面语言即时切换，以及手动检查 GitHub Release 更新与包安装。
+- **设置与更新**：二级分区导航（外观与主题、显示与语言、阅读与浏览；空间配额、下载策略、数据清理），支持明暗模式、主题色与纯黑 OLED 中性暗色、可变/固定刷新率挡位与静止自动降频（屏幕或分辨率变更时动态更新可用刷新率列表，阅读器静止看图缩短回落延迟并支持降频）、存储上限与图片缓存动态配额/受限来源展示、低电量暂停下载、缓存清理、中英界面语言即时切换，以及手动检查 GitHub Release 更新与包安装。
 - **统一通知与加载态**：全局顶部胶囊横幅（`TopBannerHost`）统一播报各页面与下载状态；网格与详情页采用延迟 200 ms 出现的无流光骨架占位。
 
 底栏顺序：首页 → 收藏 → 下载 → 设置。
@@ -83,6 +83,7 @@ di/         Hilt 依赖注入模块
 - **存储预算、冷启动与内存边界**：`StoragePreferences` 维护基于 `SharedPreferences` 的非阻塞冷启动快照（同步缓存存储上限与已下载体积），使 `NhentaiApplication` 在构建 Coil `DiskCache` 时无需主线程阻塞读取 DataStore 或遍历下载目录；`DiskCacheBudgetResolver` 统一计算缓存上限并同步至存储设置页（按用户存储档位扣除已下载体积、保底 `128 MiB`、不限制模式封顶 `6 GiB`，并受设备分区总容量 `3%` 与当前可用空间 `25%` 约束），让 LRU 平滑淘汰而非冷启动全量清空；`AppStartup` 启动即在 `Dispatchers.IO` 后台预热 `SingletonImageLoader`（提前打开 `DiskCache` 日志避免首帧主线程磁盘 I/O）、仅在具备 `NET_CAPABILITY_VALIDATED` 网络时刷新用户状态，并将存储配额巡检延后 3.5 秒执行；阅读器按屏幕宽度与 `min(2× 屏高, 4096 px)` 限制超长条漫解码尺寸，离线阅读通过 `Semaphore(8)` 并发执行 `inJustDecodeBounds` 读取图片头比例，暗角模式直接通过 `ColorMatrix` 单通道绘制以消除全屏过绘。
 - **底栏像素级联动与逐帧轮廓失效**：`ChromeVisibility` 通过 `nestedScrollConnection` 直接消费网格精确像素滚动增量（替代基于索引估算的跳跃判定），并在拖曳/惯性结束后通过 `settle` 自动吸附，避免控制栏半截悬停；共享封面缩放（`InterpolatedRoundedShape`）与阅读器圆形展开（`CircularRevealShape`）均以按帧 `progress` 参数化的 `data class` 实现 `Shape`，确保 `ReusableGraphicsLayerScope` 每帧都能识别值变化并重新生成裁剪轮廓。
 - **应用内本地化**：通过同时覆盖 `LocalConfiguration` 与 `LocalResources`（保留承载 `Activity` 的 `LocalContext` 以兼容 `hiltViewModel()`）实现中英实时切换；画廊标题、标签与评论等 API 原文永不翻译。
+- **刷新率策略与用户活动追踪**：`DisplayRefreshRate` 统一解析 `SystemDefault`、`Variable`、`Fixed` 策略及静止回落延迟（常规 `400 ms`，阅读器静止看图缩短至 `180 ms` 并在闲置时自动降频）；`UserActivity` 提供 `Modifier.trackUserActivity()` 追踪指针与嵌套滚动增量（覆盖 `Dialog`/`Popup` 等独立窗口）及引用计数的 `ReaderRefreshRateScope`，避免多路由过渡期间过早释放阅读器刷新率作用域。
 - **应用内更新**：通过独立 Retrofit 请求 GitHub Releases 并以语义化版本比对 `tag_name` 与 `BuildConfig.VERSION_NAME`；检查前先校验 `canRequestPackageInstalls()`，安装包通过 `FileProvider` 拉起系统安装器并在下次启动时清理。
 
 ---

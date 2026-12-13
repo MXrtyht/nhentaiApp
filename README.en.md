@@ -41,8 +41,10 @@ Jetpack Compose, focused on browsing, favourites, and offline downloads.
 - **Settings & updates**: Two-level settings organised into focused sub-groups
   (Appearance & Theme, Display & Language, Reading & Browsing; Space Quota, Download
   Strategy, Data Cleanup) covering light/dark mode, theme colour, pure-black OLED
-  neutral dark, display refresh-rate preference (system default or fixed Hz modes),
-  storage cap with live image-cache budget and active constraint source readout,
+  neutral dark, variable/fixed display refresh-rate gears with automatic idle drop
+  (dynamically updating supported refresh rates on display/resolution changes and
+  shortening idle revert delay with idle drop in the reader), storage cap with live
+  image-cache budget and active constraint source readout,
   low-battery download pause and cache cleanup, instant EN/ZH UI language toggle, and
   manual GitHub Release update checks.
 - **Unified notices & skeletons**: App-wide top capsule banners (`TopBannerHost`) and
@@ -163,6 +165,13 @@ kotlinx.serialization, WorkManager, and Preferences DataStore (no SQLite/Room da
 - **In-app localisation**: Overrides `LocalConfiguration` and `LocalResources` while
   keeping the `Activity`-backed `LocalContext` intact for `hiltViewModel()`. API
   content (titles, tags, comments) is never translated.
+- **Refresh-rate scheduling & user activity tracking**: `DisplayRefreshRate` resolves
+  `SystemDefault`, `Variable`, and `Fixed` policies along with idle revert delays
+  (`400 ms` standard, `180 ms` in the reader with idle drop when stationary);
+  `UserActivity` provides `Modifier.trackUserActivity()` for pointer and nested-scroll
+  deltas (covering separate `Dialog`/`Popup` windows) and a reference-counted
+  `ReaderRefreshRateScope` so overlapping navigation transitions do not release
+  reader refresh-rate claims prematurely.
 - **Self-updater**: Queries GitHub Releases via a separate Retrofit instance, compares
   semver `tag_name` against `BuildConfig.VERSION_NAME`, checks
   `canRequestPackageInstalls()` up front, launches the system installer via

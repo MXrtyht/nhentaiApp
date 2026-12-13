@@ -2,8 +2,12 @@ package com.example.nhentai
 
 import android.content.res.Configuration
 import android.graphics.Color
-import android.os.Build
+import android.hardware.display.DisplayManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -14,16 +18,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.example.nhentai.ui.NhentaiApp
+import com.example.nhentai.ui.common.BASELINE_LOW_REFRESH_RATE_HZ
 import com.example.nhentai.ui.common.LanguageViewModel
 import com.example.nhentai.ui.common.LocalAppLanguage
+import com.example.nhentai.ui.common.LocalReaderRefreshRateScope
+import com.example.nhentai.ui.common.ReaderRefreshRateScope
+import com.example.nhentai.ui.common.findActiveDisplay
+import com.example.nhentai.ui.common.resolveIdleRevertDelayMs
+import com.example.nhentai.ui.common.resolveTargetDisplayMode
+import com.example.nhentai.ui.common.sameResolutionModes
+import com.example.nhentai.ui.common.shouldEnableDynamicIdleDrop
 import com.example.nhentai.ui.theme.NhentaiTheme
 import com.example.nhentai.ui.theme.ProvideLocalizedResources
 import com.example.nhentai.ui.theme.ThemeViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
-import kotlin.math.abs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Single activity host. Navigation destinations live in [NhentaiApp].
@@ -45,6 +61,34 @@ import kotlin.math.abs
 class MainActivity : ComponentActivity() {
 
     private var latestPreferredRefreshRateHz: Int = 0
+    private var latestIdleRefreshRateDropEnabled: Boolean = true
+    private var isReaderActive: Boolean = false
+    private var activeModeId: Int = SYSTEM_DEFAULT_MODE_ID
+    private var isDynamicIdleDropActive: Boolean = false
+    private var idleRevertJob: Job? = null
+    private var lastDisplayConfigSnapshot: DisplayConfigSnapshot? = null
+
+    private val readerRefreshRateScope = ReaderRefreshRateScope { active ->
+        if (isReaderActive != active) {
+            isReaderActive = active
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                configureRefreshRate(
+                    targetHz = latestPreferredRefreshRateHz,
+                    idleDropEnabled = latestIdleRefreshRateDropEnabled,
+                )
+            }
+        }
+    }
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) =
+            refreshDisplayModeIfConfigurationChanged(displayId)
+
+        override fun onDisplayRemoved(displayId: Int) = Unit
+
+        override fun onDisplayChanged(displayId: Int) =
+            refreshDisplayModeIfConfigurationChanged(displayId)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Edge to edge, with a different treatment per bar.
@@ -77,9 +121,18 @@ class MainActivity : ComponentActivity() {
             val themeViewModel: ThemeViewModel = hiltViewModel()
             val themeSettings by themeViewModel.settings.collectAsStateWithLifecycle()
 
-            LaunchedEffect(themeSettings.preferredRefreshRateHz) {
+            LaunchedEffect(
+                themeSettings.preferredRefreshRateHz,
+                themeSettings.idleRefreshRateDropEnabled,
+            ) {
                 latestPreferredRefreshRateHz = themeSettings.preferredRefreshRateHz
-                applyPreferredRefreshRate(themeSettings.preferredRefreshRateHz)
+                latestIdleRefreshRateDropEnabled = themeSettings.idleRefreshRateDropEnabled
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    configureRefreshRate(
+                        targetHz = themeSettings.preferredRefreshRateHz,
+                        idleDropEnabled = themeSettings.idleRefreshRateDropEnabled,
+                    )
+                }
             }
 
             // The language lives here for the same reason, and one more.
@@ -108,52 +161,150 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(
                 LocalAppLanguage provides language,
                 LocalConfiguration provides configuration,
+                LocalReaderRefreshRateScope provides readerRefreshRateScope,
             ) {
                 ProvideLocalizedResources {
                     NhentaiTheme(settings = themeSettings) {
-                        NhentaiApp()
+                        NhentaiApp(onUserActivity = ::notifyUserInteraction)
                     }
                 }
             }
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        (getSystemService(DISPLAY_SERVICE) as? DisplayManager)?.registerDisplayListener(
+            displayListener,
+            Handler(Looper.getMainLooper()),
+        )
+    }
+
     override fun onResume() {
         super.onResume()
-        applyPreferredRefreshRate(latestPreferredRefreshRateHz)
+        configureRefreshRate(
+            targetHz = latestPreferredRefreshRateHz,
+            idleDropEnabled = latestIdleRefreshRateDropEnabled,
+        )
+    }
+
+    override fun onPause() {
+        idleRevertJob?.cancel()
+        idleRevertJob = null
+        applyDisplayModeId(SYSTEM_DEFAULT_MODE_ID)
+        super.onPause()
+    }
+
+    override fun onStop() {
+        (getSystemService(DISPLAY_SERVICE) as? DisplayManager)?.unregisterDisplayListener(
+            displayListener,
+        )
+        super.onStop()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN,
+            MotionEvent.ACTION_MOVE,
+            MotionEvent.ACTION_POINTER_DOWN,
+            MotionEvent.ACTION_POINTER_UP,
+            MotionEvent.ACTION_UP,
+            -> notifyUserInteraction()
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_SCROLL) {
+            notifyUserInteraction()
+        }
+        return super.dispatchGenericMotionEvent(ev)
     }
 
     /**
-     * Requests a window display mode matching [targetHz] at the active display's
-     * current physical resolution (`physicalWidth` x `physicalHeight`), or sets
-     * `preferredDisplayModeId = 0` when [targetHz] `<= 0` so the system resumes
-     * default dynamic refresh-rate scheduling.
+     * Boosts the window to [activeModeId] on touch or scroll activity and
+     * hands refresh-rate scheduling back to the system (`preferredDisplayModeId = 0`)
+     * once input and inertial scrolling settle, allowing both LTPS (60 Hz) and
+     * LTPO (down to 1 Hz) panels to drop to their lowest idle rate.
+     *
+     * Inside the reader ([isReaderActive]), the idle revert delay is shortened
+     * to [com.example.nhentai.ui.common.READER_IDLE_REVERT_DELAY_MS] so static
+     * page viewing yields back to low refresh rate promptly after each turn/zoom.
      */
-    private fun applyPreferredRefreshRate(targetHz: Int) {
-        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            display
-        } else {
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay
-        } ?: return
+    private fun notifyUserInteraction() {
+        if (!isDynamicIdleDropActive) return
+        applyDisplayModeId(activeModeId)
+        val revertDelayMs = resolveIdleRevertDelayMs(isReaderActive = isReaderActive)
+        idleRevertJob?.cancel()
+        idleRevertJob = lifecycleScope.launch {
+            delay(revertDelayMs)
+            if (isDynamicIdleDropActive) {
+                applyDisplayModeId(SYSTEM_DEFAULT_MODE_ID)
+            }
+        }
+    }
 
-        val targetModeId = if (targetHz <= 0) {
-            0
-        } else {
-            val activeMode = activeDisplay.mode
-            val sameResolutionModes = activeDisplay.supportedModes.filter { mode ->
-                mode.physicalWidth == activeMode.physicalWidth &&
-                    mode.physicalHeight == activeMode.physicalHeight
-            }
-            val candidates = sameResolutionModes.ifEmpty {
-                activeDisplay.supportedModes.toList()
-            }
-            candidates
-                .minByOrNull { abs(it.refreshRate - targetHz.toFloat()) }
-                ?.modeId
-                ?: 0
+    private fun refreshDisplayModeIfConfigurationChanged(displayId: Int) {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        val activeDisplay = findActiveDisplay() ?: return
+        if (displayId != activeDisplay.displayId) return
+        val snapshot = activeDisplay.toConfigSnapshot()
+        if (snapshot == lastDisplayConfigSnapshot) return
+        lastDisplayConfigSnapshot = snapshot
+        configureRefreshRate(
+            targetHz = latestPreferredRefreshRateHz,
+            idleDropEnabled = latestIdleRefreshRateDropEnabled,
+        )
+    }
+
+    /**
+     * Resolves the active display mode matching [targetHz] at the active
+     * display's current physical resolution (`physicalWidth` x `physicalHeight`),
+     * or sets `preferredDisplayModeId = 0` when [targetHz] `<= 0` so the system
+     * manages refresh-rate scheduling full-time.
+     *
+     * When [idleDropEnabled] is false and [isReaderActive] is false, pins the
+     * window to [activeModeId] continuously (fixed refresh rate); when either
+     * [idleDropEnabled] or [isReaderActive] is true, boosts on input and reverts
+     * to `preferredDisplayModeId = 0` after the active screen's inactivity delay.
+     */
+    private fun configureRefreshRate(targetHz: Int, idleDropEnabled: Boolean) {
+        val activeDisplay = findActiveDisplay() ?: return
+        lastDisplayConfigSnapshot = activeDisplay.toConfigSnapshot()
+
+        if (targetHz <= 0) {
+            activeModeId = SYSTEM_DEFAULT_MODE_ID
+            isDynamicIdleDropActive = false
+            idleRevertJob?.cancel()
+            idleRevertJob = null
+            applyDisplayModeId(SYSTEM_DEFAULT_MODE_ID)
+            return
         }
 
+        val candidates = activeDisplay.sameResolutionModes()
+        val targetMode = resolveTargetDisplayMode(candidates, targetHz)
+        val resolvedActiveId = targetMode?.modeId ?: SYSTEM_DEFAULT_MODE_ID
+        val shouldDynamicallyDrop = shouldEnableDynamicIdleDrop(
+            candidates = candidates,
+            targetMode = targetMode,
+            idleDropEnabled = idleDropEnabled,
+            baselineLowRefreshRateHz = BASELINE_LOW_REFRESH_RATE_HZ,
+            isReaderActive = isReaderActive,
+        )
+
+        activeModeId = resolvedActiveId
+        isDynamicIdleDropActive = shouldDynamicallyDrop
+
+        if (shouldDynamicallyDrop) {
+            notifyUserInteraction()
+        } else {
+            idleRevertJob?.cancel()
+            idleRevertJob = null
+            applyDisplayModeId(activeModeId)
+        }
+    }
+
+    private fun applyDisplayModeId(targetModeId: Int) {
         val params = window.attributes
         if (params.preferredDisplayModeId != targetModeId) {
             params.preferredDisplayModeId = targetModeId
@@ -161,7 +312,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private data class DisplayConfigSnapshot(
+        val displayId: Int,
+        val physicalWidth: Int,
+        val physicalHeight: Int,
+        val modeIds: List<Int>,
+    )
+
+    private fun Display.toConfigSnapshot(): DisplayConfigSnapshot = DisplayConfigSnapshot(
+        displayId = displayId,
+        physicalWidth = mode.physicalWidth,
+        physicalHeight = mode.physicalHeight,
+        modeIds = supportedModes.map { it.modeId }.sorted(),
+    )
+
     private companion object {
+        /** Requests system-managed dynamic refresh-rate scheduling. */
+        const val SYSTEM_DEFAULT_MODE_ID = 0
+
         /**
          * 45% black scrim over the status bar.
          *

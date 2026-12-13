@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.nhentai.R
 import com.example.nhentai.domain.model.AuthSession
+import com.example.nhentai.ui.common.trackUserActivity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -224,6 +225,7 @@ private fun RevokeSessionDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.trackUserActivity(),
         title = { Text(stringResource(R.string.dialog_sign_out_device_title)) },
         text = {
             Text(

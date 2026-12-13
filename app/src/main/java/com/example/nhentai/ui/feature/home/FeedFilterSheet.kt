@@ -68,6 +68,7 @@ import com.example.nhentai.domain.model.UploadedRange
 import com.example.nhentai.domain.model.searchValue
 import com.example.nhentai.ui.common.displayLabel
 import com.example.nhentai.ui.common.feedLabel
+import com.example.nhentai.ui.common.trackUserActivity
 
 /**
  * The feed filter sheet.
@@ -133,7 +134,11 @@ fun FeedFilterSheet(
                 scaleIn(tween(FADE_IN_MILLIS), initialScale = 0.94f),
             exit = fadeOut(tween(FADE_OUT_MILLIS)),
         ) {
-        FilterPanel(modifier = Modifier.padding(horizontal = 24.dp)) {
+        FilterPanel(
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .trackUserActivity(),
+        ) {
         when (screen) {
             FilterScreen.Root -> FilterRoot(
                 draft = draft,
@@ -641,6 +646,7 @@ private fun ChoiceRow(
 fun ResetFilterDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.trackUserActivity(),
         title = { Text(stringResource(R.string.dialog_clear_filters_title)) },
         text = { Text(stringResource(R.string.dialog_clear_filters_body)) },
         confirmButton = {

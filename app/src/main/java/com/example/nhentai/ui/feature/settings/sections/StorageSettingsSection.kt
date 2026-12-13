@@ -31,6 +31,7 @@ import com.example.nhentai.R
 import com.example.nhentai.data.preferences.StorageLimit
 import com.example.nhentai.ui.common.displayLabel
 import com.example.nhentai.ui.common.formatBytes
+import com.example.nhentai.ui.common.trackUserActivity
 import com.example.nhentai.ui.feature.settings.StorageUiState
 import com.example.nhentai.ui.feature.settings.components.SettingsDivider
 import com.example.nhentai.ui.feature.settings.components.SettingsRow
@@ -337,6 +338,7 @@ private fun ConfirmClearDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.trackUserActivity(),
         title = { Text(stringResource(title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

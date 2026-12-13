@@ -61,7 +61,17 @@ data class ThemeSettings(
      * Preferred display refresh rate in Hz, or `0` to follow the system default.
      */
     val preferredRefreshRateHz: Int = 0,
-)
+    /**
+     * True to drop to the display's lowest supported refresh rate shortly after
+     * scrolling or touch activity stops when a custom [preferredRefreshRateHz] is active;
+     * false to keep [preferredRefreshRateHz] locked continuously (fixed refresh rate).
+     */
+    val idleRefreshRateDropEnabled: Boolean = true,
+) {
+    /** True when a non-zero fixed refresh rate gear is locked without idle drop. */
+    val isFixedRefreshRate: Boolean
+        get() = preferredRefreshRateHz > 0 && !idleRefreshRateDropEnabled
+}
 
 /**
  * Stores the user's theme and display preferences: [ThemeSettings.accent],
@@ -84,13 +94,16 @@ class ThemePreferences @Inject constructor(
             if (throwable is IOException) emit(emptyPreferences()) else throw throwable
         }
         .map { prefs ->
+            val rawHz = (prefs[KEY_REFRESH_RATE_HZ] ?: 0).coerceAtLeast(0)
+            val rawIdleDrop = prefs[KEY_IDLE_REFRESH_RATE_DROP] ?: true
             ThemeSettings(
                 accent = prefs[KEY_ACCENT]
                     ?.let { Color(it) }
                     ?: DefaultAccent,
                 mode = ThemeMode.fromName(prefs[KEY_MODE]),
                 neutralSurfaces = prefs[KEY_NEUTRAL_SURFACES] ?: false,
-                preferredRefreshRateHz = prefs[KEY_REFRESH_RATE_HZ] ?: 0,
+                preferredRefreshRateHz = rawHz,
+                idleRefreshRateDropEnabled = if (rawHz == 0) true else rawIdleDrop,
             )
         }
 
@@ -106,8 +119,29 @@ class ThemePreferences @Inject constructor(
         dataStore.edit { it[KEY_NEUTRAL_SURFACES] = enabled }
     }
 
-    suspend fun setPreferredRefreshRateHz(hz: Int) {
-        dataStore.edit { it[KEY_REFRESH_RATE_HZ] = hz.coerceAtLeast(0) }
+    /**
+     * Selects a variable refresh-rate gear: `0` for system default, or a positive
+     * peak refresh rate in Hz that drops back to the panel's lowest rate when idle.
+     */
+    suspend fun setVariableRefreshRateHz(hz: Int) {
+        val clamped = hz.coerceAtLeast(0)
+        dataStore.edit { prefs ->
+            prefs[KEY_REFRESH_RATE_HZ] = clamped
+            prefs[KEY_IDLE_REFRESH_RATE_DROP] = true
+        }
+    }
+
+    /**
+     * Selects a fixed refresh-rate gear: `hz > 0` locks the window continuously to
+     * that rate without idle drop; `hz <= 0` turns fixed refresh rate off and
+     * returns to system default variable scheduling.
+     */
+    suspend fun setFixedRefreshRateHz(hz: Int) {
+        val clamped = hz.coerceAtLeast(0)
+        dataStore.edit { prefs ->
+            prefs[KEY_REFRESH_RATE_HZ] = clamped
+            prefs[KEY_IDLE_REFRESH_RATE_DROP] = clamped == 0
+        }
     }
 
     private companion object {
@@ -116,5 +150,7 @@ class ThemePreferences @Inject constructor(
         val KEY_NEUTRAL_SURFACES = androidx.datastore.preferences.core
             .booleanPreferencesKey("neutral_surfaces")
         val KEY_REFRESH_RATE_HZ = intPreferencesKey("preferred_refresh_rate_hz")
+        val KEY_IDLE_REFRESH_RATE_DROP = androidx.datastore.preferences.core
+            .booleanPreferencesKey("idle_refresh_rate_drop_enabled")
     }
 }

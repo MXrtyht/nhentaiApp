@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.nhentai.ui.common.trackUserActivity
 import kotlinx.coroutines.launch
 import com.example.nhentai.R
 import com.example.nhentai.domain.model.Gallery
@@ -406,6 +407,7 @@ private fun DeleteDownloadDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.trackUserActivity(),
         title = { Text(stringResource(R.string.dialog_delete_download_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

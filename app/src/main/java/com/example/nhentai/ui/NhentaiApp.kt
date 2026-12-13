@@ -18,7 +18,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -32,6 +36,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.nhentai.ui.common.LocalOnUserActivity
 import com.example.nhentai.ui.common.LocalStatusBarScrimState
 import com.example.nhentai.ui.common.StatusBarScrim
 import com.example.nhentai.ui.common.StatusBarScrimState
@@ -80,6 +85,7 @@ import com.example.nhentai.ui.navigation.underneathExit
 @Composable
 fun NhentaiApp(
     navController: NavHostController = rememberNavController(),
+    onUserActivity: () -> Unit = {},
 ) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
@@ -144,6 +150,21 @@ fun NhentaiApp(
         TopLevelDestination.entries.any { it.destination.route == dest.route }
     } ?: true
 
+    val activityNestedScrollConnection = remember(onUserActivity) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (consumed != Offset.Zero || available != Offset.Zero) {
+                    onUserActivity()
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
     // Provided above the navigation graph so every screen and every section frame
     // reaches the same queue without a parameter threaded through all of them.
     //
@@ -152,13 +173,18 @@ fun NhentaiApp(
     CompositionLocalProvider(
         LocalBannerQueue provides bannerQueue,
         LocalStatusBarScrimState provides scrimState,
+        LocalOnUserActivity provides onUserActivity,
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(activityNestedScrollConnection),
+            ) {
         NavHost(
             navController = navController,
             startDestination = Destination.Home.route,

@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.example.nhentai.R
 import com.example.nhentai.domain.model.ApiKeyInfo
 import com.example.nhentai.domain.model.NewApiKey
+import com.example.nhentai.ui.common.trackUserActivity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -174,6 +175,7 @@ private fun CreateKeyDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) 
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.trackUserActivity(),
         title = { Text(stringResource(R.string.dialog_new_api_key_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -211,6 +213,7 @@ private fun CreatedKeyDialog(created: NewApiKey, onDismiss: () -> Unit) {
     AlertDialog(
         // Ignored on purpose: dismissing by accident would lose the key.
         onDismissRequest = { },
+        modifier = Modifier.trackUserActivity(),
         title = { Text(stringResource(R.string.dialog_key_created_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

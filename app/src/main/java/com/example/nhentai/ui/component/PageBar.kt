@@ -47,6 +47,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.nhentai.R
+import com.example.nhentai.ui.common.trackUserActivity
 import com.example.nhentai.ui.navigation.shared.rememberSharedGalleryTransition
 
 /**
@@ -241,6 +242,7 @@ private fun GoToPageDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.trackUserActivity(),
         title = { Text(stringResource(R.string.dialog_go_to_page_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

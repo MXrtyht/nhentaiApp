@@ -1,8 +1,9 @@
 package com.example.nhentai.ui.feature.settings.sections
 
 import android.content.Context
-import android.os.Build
-import android.view.WindowManager
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Brightness4
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FilterAlt
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Translate
@@ -20,11 +22,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -33,11 +40,14 @@ import com.example.nhentai.data.preferences.AppLanguage
 import com.example.nhentai.data.preferences.ReaderSettings
 import com.example.nhentai.data.preferences.ThemeMode
 import com.example.nhentai.data.preferences.ThemeSettings
+import com.example.nhentai.ui.common.RefreshRatePolicy
 import com.example.nhentai.ui.common.displayLabel
+import com.example.nhentai.ui.common.findActiveDisplay
+import com.example.nhentai.ui.common.resolveRefreshRatePolicy
+import com.example.nhentai.ui.common.supportedRefreshRatesHz
 import com.example.nhentai.ui.feature.settings.components.SettingsDivider
 import com.example.nhentai.ui.feature.settings.components.SettingsRow
 import com.example.nhentai.ui.feature.settings.components.SettingsSection
-import kotlin.math.roundToInt
 
 /**
  * Preferences that change how the app looks and behaves.
@@ -54,13 +64,28 @@ fun PersonalizationSettingsSection(
     onAccentChange: (Color) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onNeutralSurfacesChange: (Boolean) -> Unit,
-    onRefreshRateChange: (Int) -> Unit,
+    onVariableRefreshRateChange: (Int) -> Unit,
+    onFixedRefreshRateChange: (Int) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onPrefetchPageCountChange: (Int) -> Unit,
     onDimEnabledChange: (Boolean) -> Unit,
     onShowSearchFilterChange: (Boolean) -> Unit,
 ) {
-    val supportedRefreshRates = rememberSupportedRefreshRates(theme.preferredRefreshRateHz)
+    val supportedRefreshRates = rememberSupportedRefreshRates()
+    val refreshPolicy = resolveRefreshRatePolicy(
+        supportedRates = supportedRefreshRates,
+        preferredHz = theme.preferredRefreshRateHz,
+        idleDropEnabled = theme.idleRefreshRateDropEnabled,
+    )
+    val selectedVariableHz: Int? = when (refreshPolicy) {
+        RefreshRatePolicy.SystemDefault -> 0
+        is RefreshRatePolicy.Variable -> refreshPolicy.peakHz
+        is RefreshRatePolicy.Fixed -> null
+    }
+    val selectedFixedHz: Int = when (refreshPolicy) {
+        RefreshRatePolicy.SystemDefault, is RefreshRatePolicy.Variable -> 0
+        is RefreshRatePolicy.Fixed -> refreshPolicy.fixedHz
+    }
 
     // 1. Appearance & Theme: macro light/dark mode -> accent palette -> surface tinting.
     SettingsSection(title = stringResource(R.string.settings_group_appearance)) {
@@ -125,11 +150,15 @@ fun PersonalizationSettingsSection(
         )
     }
 
-    // 2. Display & Language: hardware frame-rate preference and UI locale.
+    // 2. Display & Language: variable/fixed hardware frame-rate gears and UI locale.
     SettingsSection(title = stringResource(R.string.settings_group_display_language)) {
         SettingsRow(
-            title = stringResource(R.string.settings_refresh_rate_title),
-            description = stringResource(R.string.settings_refresh_rate_desc),
+            title = stringResource(R.string.settings_refresh_rate_variable_title),
+            description = if (supportedRefreshRates.size <= 1) {
+                stringResource(R.string.settings_refresh_rate_variable_single_rate_desc)
+            } else {
+                stringResource(R.string.settings_refresh_rate_variable_desc)
+            },
             icon = Icons.Outlined.Speed,
         )
 
@@ -141,8 +170,10 @@ fun PersonalizationSettingsSection(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FilterChip(
-                selected = theme.preferredRefreshRateHz == 0,
-                onClick = { onRefreshRateChange(0) },
+                selected = selectedVariableHz == 0,
+                onClick = {
+                    if (selectedVariableHz != 0) onVariableRefreshRateChange(0)
+                },
                 label = {
                     Text(
                         text = stringResource(R.string.settings_refresh_rate_system),
@@ -152,8 +183,57 @@ fun PersonalizationSettingsSection(
             )
             supportedRefreshRates.forEach { hz ->
                 FilterChip(
-                    selected = theme.preferredRefreshRateHz == hz,
-                    onClick = { onRefreshRateChange(hz) },
+                    selected = selectedVariableHz == hz,
+                    onClick = {
+                        if (selectedVariableHz != hz) onVariableRefreshRateChange(hz)
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.settings_refresh_rate_hz, hz),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    },
+                )
+            }
+        }
+
+        SettingsDivider()
+
+        SettingsRow(
+            title = stringResource(R.string.settings_refresh_rate_fixed_title),
+            description = if (selectedFixedHz > 0) {
+                stringResource(R.string.settings_refresh_rate_fixed_active_desc, selectedFixedHz)
+            } else {
+                stringResource(R.string.settings_refresh_rate_fixed_desc)
+            },
+            icon = Icons.Outlined.Lock,
+        )
+
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = selectedFixedHz == 0,
+                onClick = {
+                    if (selectedFixedHz != 0) onFixedRefreshRateChange(0)
+                },
+                label = {
+                    Text(
+                        text = stringResource(R.string.settings_refresh_rate_fixed_off),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                },
+            )
+            supportedRefreshRates.forEach { hz ->
+                FilterChip(
+                    selected = selectedFixedHz == hz,
+                    onClick = {
+                        if (selectedFixedHz != hz) onFixedRefreshRateChange(hz)
+                    },
                     label = {
                         Text(
                             text = stringResource(R.string.settings_refresh_rate_hz, hz),
@@ -258,39 +338,48 @@ fun PersonalizationSettingsSection(
 /**
  * Resolves sorted integer refresh rates (in Hz) supported by the active display
  * at its current physical resolution (`physicalWidth` x `physicalHeight`),
- * falling back to [DEFAULT_REFRESH_RATES] when enumeration is unavailable and
- * retaining [selectedHz] if it is not already present.
+ * updating dynamically on display/configuration changes and falling back to
+ * [DEFAULT_REFRESH_RATES] when enumeration is unavailable.
  */
 @Composable
-private fun rememberSupportedRefreshRates(selectedHz: Int): List<Int> {
+private fun rememberSupportedRefreshRates(): List<Int> {
     val context = LocalContext.current
-    return remember(context, selectedHz) {
-        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            context.display
+    val configuration = LocalConfiguration.current
+    var displayChangeTick by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(context) {
+        val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        if (displayManager == null) {
+            onDispose { }
         } else {
-            @Suppress("DEPRECATION")
-            (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay
-        }
-        val detected = if (activeDisplay != null) {
-            val activeMode = activeDisplay.mode
-            val sameResModes = activeDisplay.supportedModes.filter { mode ->
-                mode.physicalWidth == activeMode.physicalWidth &&
-                    mode.physicalHeight == activeMode.physicalHeight
+            val listener = object : DisplayManager.DisplayListener {
+                override fun onDisplayAdded(displayId: Int) {
+                    displayChangeTick++
+                }
+
+                override fun onDisplayRemoved(displayId: Int) {
+                    displayChangeTick++
+                }
+
+                override fun onDisplayChanged(displayId: Int) {
+                    displayChangeTick++
+                }
             }
-            val modes = sameResModes.ifEmpty { activeDisplay.supportedModes.toList() }
-            modes.map { it.refreshRate.roundToInt() }
-                .filter { it > 0 }
-                .distinct()
-                .sorted()
-        } else {
-            emptyList()
+            displayManager.registerDisplayListener(
+                listener,
+                Handler(Looper.getMainLooper()),
+            )
+            onDispose {
+                displayManager.unregisterDisplayListener(listener)
+            }
         }
-        val base = detected.ifEmpty { DEFAULT_REFRESH_RATES }
-        if (selectedHz > 0 && selectedHz !in base) {
-            (base + selectedHz).sorted()
-        } else {
-            base
-        }
+    }
+
+    return remember(context, configuration, displayChangeTick) {
+        context.findActiveDisplay()
+            ?.supportedRefreshRatesHz()
+            ?.ifEmpty { DEFAULT_REFRESH_RATES }
+            ?: DEFAULT_REFRESH_RATES
     }
 }
 

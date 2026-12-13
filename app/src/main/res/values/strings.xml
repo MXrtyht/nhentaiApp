@@ -212,10 +212,15 @@
     <string name="settings_group_reading_browsing">Reading &amp; browsing</string>
     <string name="settings_accent_title">Accent colour</string>
     <string name="settings_accent_desc">Everything else is derived from it, so the app stays readable.</string>
-    <string name="settings_refresh_rate_title">Screen refresh rate</string>
-    <string name="settings_refresh_rate_desc">Keep the system default for dynamic refresh rate, or prefer a fixed refresh rate.</string>
+    <string name="settings_refresh_rate_variable_title">Variable refresh rate</string>
+    <string name="settings_refresh_rate_variable_desc">Use the system default, or pick a peak refresh rate for scrolling that drops back to the display\'s lowest rate when idle (down to 1 Hz on LTPO panels).</string>
+    <string name="settings_refresh_rate_variable_single_rate_desc">This display only exposes a single refresh rate; use System default or Fixed refresh rate.</string>
     <string name="settings_refresh_rate_system">System default</string>
     <string name="settings_refresh_rate_hz">%1$d Hz</string>
+    <string name="settings_refresh_rate_fixed_title">Fixed refresh rate</string>
+    <string name="settings_refresh_rate_fixed_desc">Lock the display to a constant refresh rate across browsing screens while allowing the reader to drop rate when pages are still.</string>
+    <string name="settings_refresh_rate_fixed_active_desc">Locked at %1$d Hz across browsing screens; still drops rate when idle inside the reader.</string>
+    <string name="settings_refresh_rate_fixed_off">Off</string>
     <string name="settings_language_title">Language</string>
     <string name="settings_language_desc">Only the app itself changes. Gallery titles and tag names stay as uploaded.</string>
     <string name="settings_appearance_title">Appearance</string>
