@@ -350,12 +350,16 @@ fun SharedGalleryReturnOverlay(
                     }
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
+                val context = LocalContext.current
+                val imageRequest = remember(context, cover) {
+                    ImageRequest.Builder(context)
                         .data(cover)
                         .size(MAX_THUMBNAIL_PX)
                         .crossfade(false)
-                        .build(),
+                        .build()
+                }
+                AsyncImage(
+                    model = imageRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

@@ -108,8 +108,10 @@ class DownloadDiskScanTest {
         assertEquals(expectedGallery101Bytes, paths.galleryBytes(101L))
         assertEquals(0L, paths.galleryBytes(104L))
         assertEquals(expectedBytes, totalBytes)
+        assertEquals(expectedBytes, repository.totalBytes())
         assertEquals(expectedBytes, paths.totalDownloadedBytesBlocking())
         assertEquals(2, galleryCount)
+        assertEquals(2, repository.downloadedGalleriesCount())
     }
 
     @Test

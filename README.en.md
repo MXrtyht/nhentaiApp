@@ -20,8 +20,12 @@ Jetpack Compose, focused on browsing, favourites, and offline downloads.
   prefix tag suggestions (300 ms debounce + 32-entry cache), removable query capsules,
   and optional inherited feed filtering (typed terms override matching filter groups).
 - **Gallery detail**: Grouped tags, page thumbnail strip, related galleries, shared
-  cover transition with `PageBar` occlusion clipping, tap-to-toggle Japanese/English
-  title, long-press title copy, and long-press multi-tag search.
+  cover transition with `PageBar` occlusion clipping (retaining the list card's
+  thumbnail source for the detail screen's lifetime when opened from a browse
+  grid so Coil's memory cache key stays identical without a reload flash, while
+  preferring the local first page from Downloads, cold starts, or deep links),
+  tap-to-toggle Japanese/English title, long-press title copy, and long-press
+  multi-tag search.
 - **Reader**: Continuous vertical scroll, centroid-anchored pinch-to-zoom, tap-to-reload on
   failed pages, 0–3 page incremental sliding-window disk prefetch after 150 ms scroll settle
   (retaining overlapping in-flight requests across page turns, paused in battery saver,

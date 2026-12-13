@@ -1,6 +1,6 @@
 # 性能优化审查与修复清单（按优先级排序）
 
-本文档整理了代码库性能审查中发现并已落地的 9 项高收益优化与交互稳定性修复，并按照**收益成本比（ROI）**、**并发阻塞风险**以及**用户直观体验敏感度**划分为三个执行梯队。
+本文档整理了代码库性能审查中发现并已落地的 13 项高收益优化与交互稳定性修复，并按照**收益成本比（ROI）**、**并发阻塞风险**以及**用户直观体验敏感度**划分为四个执行梯队。
 
 ---
 
@@ -71,15 +71,16 @@
 ### - [x] 5. 存储与下载界面操作中的冗余全目录树文件系统遍历（对应原审查项 #4）
 - **优先级**：P1（中高 — 图库数量较多时导致明显 I/O 抖动）
 - **涉及位置**：
-  - `DownloadPaths.kt`（`totalDownloadedBytes`、`galleryBytes`）
-  - `DownloadRepositoryImpl.kt`（`snapshotOnDisk`）
+  - `DownloadMetaStore.kt`（`diskUsageSummaryBlocking`、`totalDownloadedBytesBlocking`、`totalDownloadedBytes`）
+  - `DownloadRepositoryImpl.kt`（`snapshotOnDisk`、`diskUsageSummary`）
+  - `StorageQuota.kt`（`measure`）
   - `StorageViewModel.kt`（`measure`）
 - **根本原因**：
-  - `StorageViewModel.measure()` 顺序执行四个独立的 `withContext(Dispatchers.IO)` 代码块（`totalBytes()`、`downloadedGalleriesCount()`、`trackedCount()`、`diskCache?.size`），其中 `totalBytes()` 和 `downloadedGalleriesCount()` 各自独立遍历一遍 `paths.root`。
+  - `StorageViewModel.measure()` 顺序执行四个独立的 `withContext(Dispatchers.IO)` 代码块（`totalBytes()`、`downloadedGalleriesCount()`、`trackedCount()`、`diskCache?.size`），其中 `totalBytes()` 和 `downloadedGalleriesCount()` 各自独立遍历一遍 `paths.root`；同时冷启动与下载前校验调用的 `StorageQuota.measure()` 仍直接执行 `walkTopDown()` 全树遍历，且未复用已完结画廊 `.meta.json` 中的 `totalBytes`。
   - `DownloadRepositoryImpl.snapshotOnDisk()` 先调用 `paths.existingPages(galleryId)` 构建 `Map<Int, File>`，随后调用 `paths.coverFile(galleryId)`（内部第二次调用 `existingPages(galleryId)`），而当 `meta == null` 时 `orphanedGallery` 又会调用 `paths.galleryBytes(galleryId)`（第三次遍历同一目录）。
-- **修复方案**：
+- **已落地实现**：
   - 在 `snapshotOnDisk()` 内部复用已计算好的 `Map<Int, File>`，在每个图库的单次目录遍历中直接解析出 `coverFile` 和 `totalBytes`；
-  - 将 `StorageViewModel.measure()` 的磁盘检查合并到单个 `withContext(Dispatchers.IO)` 代码块中，通过一次目录遍历同时统计总字节数和图库数量。
+  - 将 `StorageViewModel.measure()` 的磁盘检查合并到单个 `withContext(Dispatchers.IO)` 代码块中，并将 `DownloadRepositoryImpl.diskUsageSummary()` 与 `StorageQuota.measure()` 统一收敛至 `DownloadPaths.diskUsageSummaryBlocking(metaStore)`：对已完结画廊（`completedAtEpochSeconds > 0 && totalBytes > 0`）直接累加 `meta.totalBytes + metaFile.length()`，跳过目录列举与逐页 `stat()` 系统调用，仅对未完成或孤立目录回退遍历。
 
 ---
 
@@ -132,3 +133,51 @@
 - **根本原因**：在 `graphicsLayer` 中复用单一 `Shape` 实例或依赖闭包捕获变化进度时，Compose 的 `ReusableGraphicsLayerScope` 会因 `Shape` 值相等性检查通过而跳过 `Fields.Shape` 失效，导致圆角半径或圆形裁切半径在动画过程中停滞。
 - **已落地实现**：
   - 将 `InterpolatedRoundedShape` 与 `CircularRevealShape` 均实现为携带当帧 `progress` 属性的不可变 `data class`，使每帧 `progress` 变化时 `equals` 返回 `false` 并稳定触发 `createOutline` 重算。
+
+---
+
+## 第四梯队：二次深度审查补充修复（第 10–13 项）
+
+### - [x] 10. 详情页、阅读器、返回转场遮罩、收藏页与搜索框的 Compose 重组缓存与去重
+- **优先级**：P2（常规 — 消除滚动与输入期间的重复对象分配与冗余系统调用）
+- **涉及位置**：
+  - `DetailScreen.kt`（`PageThumbnail`、`RelatedCard`、`TagSection`、`formatDate`）
+  - `ReaderScreen.kt`（`ReaderPageContent`、`LaunchedEffect(listState)`）
+  - `HeroCover.kt`（`SharedGalleryReturnOverlay`）
+  - `FavoritesScreen.kt`（`LaunchedEffect` 本地化 `Resources`）
+  - `SearchField.kt`（`searchTokenColours`、`SearchHighlightTransformation`）
+- **已落地实现**：
+  - 为 `PageThumbnail`、`RelatedCard`（同时补齐 `.size(MAX_THUMBNAIL_PX)` 解码上限）、`ReaderPageContent`（含屏幕解码像素尺寸计算）及 `SharedGalleryReturnOverlay` 补充 `remember` 缓存 `ImageRequest`；
+  - 为 `TagSection` 分组排序与 `formatDate` 补充 `remember` 缓存，避免点选标签时重复排序；
+  - 在 `ReaderScreen` 的 `snapshotFlow` 视口最大可见页计算后补充 `.distinctUntilChanged()`，消除同页滑动每帧回调 `onPageChanged`；
+  - 在 `FavoritesScreen` 直接复用根节点已注入的 `LocalResources.current`，移除每次进入重组的 `createConfigurationContext` 分配；
+  - 为 `SearchField` 的 `SearchTokenColours` 与 `SearchHighlightTransformation` 补充 `remember` 缓存。
+
+### - [x] 11. `MangaDownloadWorker` 消除单画廊多次目录扫描，并将 `WorkManager.pruneWork()` 改为终端按天节流
+- **优先级**：P1（中高 — 降低外部存储 `stat()` 开销与冷启动 SQLite 竞争）
+- **涉及位置**：
+  - `MangaDownloadWorker.kt`（`doWork`、`downloadAll`、`fetchWithRetry`、`writeMeta`、`pruneWorkIfDue`）
+  - `StoragePreferences.kt`（`shouldPruneWork`）
+  - `StartupModule.kt`（移除冷启动无条件 `pruneWork()`）
+- **已落地实现**：
+  - `MangaDownloadWorker` 仅在启动时遍历一次 `existingPages(galleryId)` 构建有效页码集合与初始已下载字节数，下载过程中通过 `AtomicLong` 累计新增写入字节数并直接传入 `writeMeta()`，彻底消除任务周期内多次 `existingPages` 与 `galleryBytes` 整目录遍历；
+  - 将 `WorkManager.pruneWork()` 从 `AppStartup.initialize()` 移至 `MangaDownloadWorker` 终态收尾处，并通过 `StoragePreferences.shouldPruneWork()` 节流至每 24 小时最多执行一次。
+
+### - [x] 12. `SearchViewModel`、`HomeViewModel` 与 `SearchScreen` 状态流发射收敛
+- **优先级**：P2（常规 — 消除初始化与筛选切换时的多余中间状态帧）
+- **涉及位置**：
+  - `SearchViewModel.kt`（`init`）
+  - `HomeViewModel.kt`（`applyFilter`）
+  - `SearchScreen.kt`（`SearchContent` 光标联想副作用）
+- **已落地实现**：
+  - `SearchViewModel.init` 改为先一次性读取 `settings` 与 `inheritedFilter` 并合并单次 `_uiState.update`，再启动去重后的增量流监听；
+  - `HomeViewModel.applyFilter` 将筛选条件与分页重置合并为单次 `_uiState.update`；
+  - `SearchScreen` 将 `LaunchedEffect(fieldValue.text, caret)` 改为在 `LaunchedEffect(uiState.query, suggestions)` 内通过 `snapshotFlow { fieldValue.text to caret }.distinctUntilChanged()` 监听，避免仅点击移动光标时反复重建协程。
+
+### - [x] 13. 过时类注释与 `README` 共享封面行为说明同步
+- **优先级**：P3（文档一致性）
+- **涉及位置**：
+  - `ReaderScreen.kt`（`ReaderRoute` 类注释：同步为纵向 `LazyColumn` 与窗口解码上限）
+  - `DetailViewModel.kt`（`DetailViewModel` 类注释：同步为单次 `include=comments,related,favorite` 请求）
+  - `README.md` & `README.en.md`（补充详情页从列表点入时保留同源缩略图复用 Coil 内存缓存、从下载页或冷启动/深链进入时优先本地首图的行为说明）
+  - `PERFORMANCE_FIX_CHECKLIST.md`（同步第 5 项实现细节与第 10–13 项修复记录）

@@ -18,10 +18,12 @@ interface DownloadRepository {
     fun downloadedGalleries(): Flow<List<DownloadedGallery>>
 
     /**
-     * Galleries queued or in progress, with the page counts read from disk.
+     * Galleries queued or in progress, with progress read from WorkManager's
+     * published progress data (falling back to disk before the first update).
      *
-     * Empty when nothing is running. The flow re-emits as pages land, so the
-     * downloads screen can show progress without polling.
+     * Empty when nothing is running. Re-emits as lifecycle events arrive and
+     * while active workers are transferring pages, staying completely idle when
+     * no download is running.
      */
     fun activeDownloads(): Flow<List<DownloadProgress>>
 

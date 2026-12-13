@@ -2,13 +2,19 @@ package com.example.nhentai.data.preferences
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.nhentai.data.local.download.DownloadMeta
+import com.example.nhentai.data.local.download.DownloadMetaStore
 import com.example.nhentai.data.local.download.DownloadPaths
+import com.example.nhentai.data.local.download.DownloadTitle
 import com.example.nhentai.data.storage.StorageQuota
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -116,5 +122,50 @@ class StoragePreferencesSnapshotTest {
 
         assertEquals(4096L, usage.downloadsBytes)
         verify(exactly = 1) { preferences.updateCachedDownloadedBytes(4096L) }
+    }
+
+    @Test
+    fun `StorageQuota measure uses completed meta totalBytes fast-path without scanning pages`() = runTest {
+        val externalRoot = tempFolder.newFolder("external_meta")
+        val cacheDir = tempFolder.newFolder("cache_meta")
+        val context = mockk<Context>(relaxed = true) {
+            every { getExternalFilesDir(null) } returns externalRoot
+            every { this@mockk.cacheDir } returns cacheDir
+        }
+        val paths = DownloadPaths(context)
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val metaStore = DownloadMetaStore(paths, json)
+
+        // Write completed metadata claiming 50_000L page bytes without writing individual page files
+        metaStore.write(
+            DownloadMeta(
+                galleryId = 99L,
+                mediaId = "m99",
+                title = DownloadTitle(english = "G99", pretty = "G99"),
+                pageCount = 10,
+                downloadedPages = 10,
+                totalBytes = 50_000L,
+                completedAtEpochSeconds = 1_700_000_000L,
+            ),
+        )
+        val metaLen = paths.metaFile(99L).length()
+        val preferences = mockk<StoragePreferences>(relaxed = true)
+        val quota = StorageQuota(context, paths, preferences, metaStore)
+
+        val usage = quota.measure()
+
+        assertEquals(50_000L + metaLen, usage.downloadsBytes)
+        verify(exactly = 1) { preferences.updateCachedDownloadedBytes(50_000L + metaLen) }
+    }
+
+    @Test
+    fun `shouldPruneWork throttles WorkManager pruning to once per interval`() {
+        val sharedPrefs = FakeSharedPreferences()
+        val prefs = StoragePreferences(contextWithPrefs(sharedPrefs))
+        val dayMs = 24L * 60L * 60L * 1000L
+
+        assertTrue(prefs.shouldPruneWork(nowMs = 1_000L, intervalMs = dayMs))
+        assertFalse(prefs.shouldPruneWork(nowMs = 1_000L + dayMs - 1L, intervalMs = dayMs))
+        assertTrue(prefs.shouldPruneWork(nowMs = 1_000L + dayMs, intervalMs = dayMs))
     }
 }

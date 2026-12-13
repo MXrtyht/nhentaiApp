@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -86,6 +87,9 @@ fun SearchField(
     onCaretChanged: ((Int) -> Unit)? = null,
 ) {
     val colours = searchTokenColours()
+    val highlightTransformation = remember(tokens, colours) {
+        SearchHighlightTransformation(tokens, colours)
+    }
 
     FloatingPill(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -155,7 +159,7 @@ fun SearchField(
                     }
                     inner()
                 },
-                visualTransformation = SearchHighlightTransformation(tokens, colours),
+                visualTransformation = highlightTransformation,
             )
 
             // One trailing affordance, never two.
@@ -192,17 +196,19 @@ data class SearchTokenColours(
 @Composable
 fun searchTokenColours(): SearchTokenColours {
     val scheme = MaterialTheme.colorScheme
-    return SearchTokenColours(
-        keyword = scheme.onSurface,
-        phrase = scheme.primary,
-        filter = scheme.tertiary,
-        // Numeric and date both come from the server as comparisons, so they share
-        // a hue; keeping them distinct from filter tokens is what matters.
-        numeric = scheme.secondary,
-        date = scheme.secondary,
-        negated = scheme.error,
-        invalid = scheme.error,
-    )
+    return remember(scheme) {
+        SearchTokenColours(
+            keyword = scheme.onSurface,
+            phrase = scheme.primary,
+            filter = scheme.tertiary,
+            // Numeric and date both come from the server as comparisons, so they share
+            // a hue; keeping them distinct from filter tokens is what matters.
+            numeric = scheme.secondary,
+            date = scheme.secondary,
+            negated = scheme.error,
+            invalid = scheme.error,
+        )
+    }
 }
 
 /**

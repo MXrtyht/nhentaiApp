@@ -100,6 +100,7 @@ import com.example.nhentai.ui.component.SkeletonBlock
 import com.example.nhentai.ui.component.rememberSkeletonVisible
 import com.example.nhentai.ui.feature.detail.components.TagChip
 import com.example.nhentai.ui.navigation.shared.HeroCover
+import com.example.nhentai.ui.navigation.shared.MAX_THUMBNAIL_PX
 import com.example.nhentai.ui.navigation.shared.SharedGalleryTransition
 import com.example.nhentai.ui.navigation.shared.rememberReaderRevealTransition
 import com.example.nhentai.ui.navigation.shared.rememberSharedGalleryTransition
@@ -1135,6 +1136,15 @@ private fun PageThumbnail(
     // the width stays sensible for spread pages.
     val ratio = page.heightToWidthRatio.coerceIn(0.5f, 2.0f)
 
+    val context = LocalContext.current
+    val imageRequest = remember(context, image) {
+        ImageRequest.Builder(context)
+            .data(image)
+            .size(PREVIEW_DECODE_PX)
+            .crossfade(true)
+            .build()
+    }
+
     Box(
         modifier = Modifier
             .height(PREVIEW_HEIGHT)
@@ -1144,11 +1154,7 @@ private fun PageThumbnail(
             .clickable(onClick = onClick),
     ) {
         AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
-                .data(image)
-                .size(PREVIEW_DECODE_PX)
-                .crossfade(true)
-                .build(),
+            model = imageRequest,
             contentDescription = stringResource(R.string.detail_cd_page_number, page.number),
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
@@ -1291,16 +1297,19 @@ private fun TagSection(
     onTagClick: (Tag) -> Unit,
     onTagLongClick: (Tag) -> Unit,
 ) {
-    val grouped = tags
-        .groupBy { it.type }
-        .toList()
-        .sortedBy { (kind, _) -> kind.displayOrder }
+    val grouped = remember(tags) {
+        tags
+            .groupBy { it.type }
+            .toList()
+            .sortedBy { (kind, _) -> kind.displayOrder }
+            .map { (kind, groupTags) -> kind to groupTags.sortedBy { it.name } }
+    }
 
     Column(modifier = Modifier.padding(vertical = 8.dp)) {
-        grouped.forEach { (kind, groupTags) ->
+        grouped.forEach { (kind, sortedTags) ->
             TagGroup(
                 label = kind.displayLabel(),
-                tags = groupTags.sortedBy { it.name },
+                tags = sortedTags,
                 selectedTagIds = selectedTagIds,
                 onTagClick = onTagClick,
                 onTagLongClick = onTagLongClick,
@@ -1374,6 +1383,14 @@ private fun RelatedCard(
     gallery: Gallery,
     onClick: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val imageRequest = remember(context, gallery.thumbnailUrl) {
+        ImageRequest.Builder(context)
+            .data(gallery.thumbnailUrl)
+            .size(MAX_THUMBNAIL_PX)
+            .crossfade(true)
+            .build()
+    }
     Column(
         modifier = Modifier
             .size(width = 120.dp, height = 200.dp)
@@ -1381,7 +1398,7 @@ private fun RelatedCard(
             .clickable(onClick = onClick),
     ) {
         AsyncImage(
-            model = gallery.thumbnailUrl,
+            model = imageRequest,
             contentDescription = gallery.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -1556,20 +1573,14 @@ private fun formatCount(count: Int): String = when {
     else -> count.toString()
 }
 
-/**
- * The upload date, ordered the way the selected language orders dates.
- *
- * Pinned to `Locale.US` until now, which produced `2024-03-05` under every
- * language -- an ISO timestamp rather than a date anyone reads. The locale is
- * taken from the composition instead, so the Chinese build renders the same day
- * the way a Chinese reader expects it.
- */
+/** Formats the upload timestamp as `yyyy-MM-dd` under the active composition locale. */
 @Composable
 private fun formatDate(epochSeconds: Long): String {
     if (epochSeconds <= 0) return "—"
     val locale = LocalConfiguration.current.locales[0]
-    val formatter = SimpleDateFormat("yyyy-MM-dd", locale)
-    return formatter.format(Date(epochSeconds * 1000))
+    return remember(epochSeconds, locale) {
+        SimpleDateFormat("yyyy-MM-dd", locale).format(Date(epochSeconds * 1000))
+    }
 }
 
 /**

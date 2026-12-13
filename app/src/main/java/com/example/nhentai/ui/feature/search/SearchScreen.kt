@@ -73,6 +73,7 @@ import com.example.nhentai.ui.feature.home.FeedFilterSheet
 import com.example.nhentai.ui.feature.home.GalleryCard
 import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -259,8 +260,12 @@ private fun SearchContent(
 
     val suggestionState by suggestions.uiState.collectAsStateWithLifecycle()
 
-    LaunchedEffect(fieldValue.text, caret) {
-        suggestions.onPrefixChanged(SuggestionQuery.resolve(fieldValue.text, caret))
+    LaunchedEffect(uiState.query, suggestions) {
+        snapshotFlow { fieldValue.text to caret }
+            .distinctUntilChanged()
+            .collect { (text, cursor) ->
+                suggestions.onPrefixChanged(SuggestionQuery.resolve(text, cursor))
+            }
     }
 
     // Whether the screen is in its no-results state, where the field owns the row.

@@ -49,7 +49,7 @@ class DownloadPaths @Inject constructor(
     /** Where the gallery's metadata lives. */
     fun metaFile(galleryId: Long): File = File(galleryDir(galleryId), META_FILE_NAME)
 
-    /** The temporary file `metaFile` is written through; see [writeMetaAtomically]. */
+    /** The temporary file `metaFile` is written through; see [DownloadMetaStore.write]. */
     fun metaTempFile(galleryId: Long): File =
         File(galleryDir(galleryId), "$META_FILE_NAME$TEMP_SUFFIX")
 

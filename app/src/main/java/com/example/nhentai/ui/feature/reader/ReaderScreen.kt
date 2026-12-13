@@ -87,18 +87,19 @@ import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.common.LocalStatusBarScrimState
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * Full-screen reader.
  *
- * Layout is a [HorizontalPager] over the page list. Each page draws its image
- * into a box whose aspect ratio comes from the API's `width`/`height`, so the
- * viewport never resizes as images arrive — that is what keeps a fast flick
- * through a long gallery from stuttering.
+ * Layout is a vertical [LazyColumn] over the page list. Each page draws its image
+ * into a box whose aspect ratio comes from the API's `width`/`height` (or local
+ * header bounds when offline), so the viewport never resizes as images arrive —
+ * that is what keeps a fast flick through a long gallery from stuttering.
  *
- * Memory: only `beyondBoundsPageCount` pages are composed at once, and each
- * decode is capped at the viewport width. A 10,000-page gallery therefore costs
- * the same as a 10-page one.
+ * Memory: only visible pages and `LazyColumn` prefetch items are composed at once,
+ * and each decode is capped at screen width × `min(2× screen height, 4096 px)`.
+ * A 10,000-page gallery therefore costs the same as a 10-page one.
  */
 @Composable
 fun ReaderRoute(
@@ -242,9 +243,11 @@ private fun ReaderContent(
                 (minOf(item.offset + item.size, viewport.last) - maxOf(item.offset, viewport.first))
                     .coerceAtLeast(0)
             }?.index
-        }.collect { index ->
-            if (index != null) onPageChanged(index)
         }
+            .distinctUntilChanged()
+            .collect { index ->
+                if (index != null) onPageChanged(index)
+            }
     }
 
     // Warm the disk cache for the page ahead so scrolling does not wait on the
@@ -481,16 +484,19 @@ private fun ReaderPageContent(
     val context = LocalContext.current
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
+    val screenWidthDp = configuration.screenWidthDp
+    val screenHeightDp = configuration.screenHeightDp
     // Bound both width (screen width) and height (2x screen height, capped at
     // MAX_DECODE_HEIGHT_PX) so normal pages decode at full screen width while
     // ultra-tall webtoon strips do not blow past the 25% heap memory cache or
     // hardware texture limits.
-    val decodeWidthPx = with(density) {
-        configuration.screenWidthDp.dp.roundToPx()
-    }
-    val maxDecodeHeightPx = with(density) {
-        (configuration.screenHeightDp * 2).dp.roundToPx()
-            .coerceIn(decodeWidthPx, MAX_DECODE_HEIGHT_PX)
+    val (decodeWidthPx, maxDecodeHeightPx) = remember(density, screenWidthDp, screenHeightDp) {
+        val widthPx = with(density) { screenWidthDp.dp.roundToPx() }
+        val heightPx = with(density) {
+            (screenHeightDp * 2).dp.roundToPx()
+                .coerceIn(widthPx, MAX_DECODE_HEIGHT_PX)
+        }
+        widthPx to heightPx
     }
 
     var retryAttempt by remember(page.number, page.source) { mutableIntStateOf(0) }
@@ -535,8 +541,14 @@ private fun ReaderPageContent(
         contentAlignment = Alignment.Center,
     ) {
         key(retryAttempt) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+            val imageRequest = remember(
+                context,
+                page.source,
+                decodeWidthPx,
+                maxDecodeHeightPx,
+                retryAttempt,
+            ) {
+                ImageRequest.Builder(context)
                     // Either a downloaded File or the network URL; see [ReaderPage.source].
                     .data(page.source)
                     .size(decodeWidthPx, maxDecodeHeightPx)
@@ -550,7 +562,10 @@ private fun ReaderPageContent(
                     // Explicitly disable Coil's drawable crossfade; entrance fade is handled
                     // by the single-pass RenderNode graphicsLayer alpha above.
                     .crossfade(0)
-                    .build(),
+                    .build()
+            }
+            AsyncImage(
+                model = imageRequest,
                 contentDescription = stringResource(R.string.reader_cd_page_number, page.number),
                 // Fit, not FillWidth: the box already has the page's exact proportions,
                 // so Fit maps the bitmap onto it 1:1 with no cropping.

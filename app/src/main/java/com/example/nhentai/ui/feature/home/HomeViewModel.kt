@@ -362,8 +362,6 @@ class HomeViewModel @Inject constructor(
         // fire-and-forget", which described a fix that was never applied.
         viewModelScope.launch { filterPreferences.save(filter) }
 
-        _uiState.update { it.copy(filter = filter) }
-
         // Page 1, and the previous cards dropped -- both halves describe a result set
         // the new filter replaced.
         //
@@ -371,7 +369,14 @@ class HomeViewModel @Inject constructor(
         // it derives that from the list it is handed: the skeleton comes up, and if the
         // request fails the error view has an empty grid to take over. See the KDoc
         // above for why that second half is the one that matters.
-        _uiState.update { it.copy(galleries = emptyList(), currentPage = 1, totalPages = 1) }
+        _uiState.update {
+            it.copy(
+                filter = filter,
+                galleries = emptyList(),
+                currentPage = 1,
+                totalPages = 1,
+            )
+        }
         loadPage(1)
     }
 

@@ -16,8 +16,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -67,46 +69,10 @@ class SearchViewModel @Inject constructor(
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     init {
-        // Whether the funnel is offered at all, and whether the feed's conditions
-        // apply to a search. Follows the setting as it changes rather than being
-        // read once, so flipping the switch and coming back does not need a
-        // relaunch.
-        readerPreferences.settings
-            .onEach { settings ->
-                _uiState.update { it.copy(showFilter = settings.showSearchFilter) }
-            }
-            .launchIn(viewModelScope)
-
-        // The screen inherits the feed's filter rather than keeping one of its own.
-        //
-        // This is the whole point of the change: the two screens answer the same
-        // question, and a search that silently widened what the feed had narrowed
-        // was the thing being fixed. Subscribing rather than reading once means a
-        // filter changed on Home is already in force if the user comes back here.
-        filterPreferences.filter
-            .onEach { filter ->
-                _uiState.update {
-                    it.copy(
-                        inheritedFilter = filter,
-                        // Follows the feed until the user edits the panel on this
-                        // screen. After that the panels diverge on purpose -- the
-                        // edit narrows *this search* -- and an inherited change
-                        // must not quietly overwrite it mid-query.
-                        filter = if (it.filterEditedHere) it.filter else filter,
-                    )
-                }
-            }
-            .launchIn(viewModelScope)
-        // A query passed on the route -- tapping a tag, for instance -- is applied
-        // here rather than through the debounce: it is a completed query, not
-        // something being typed, so waiting 400ms would just be a pause before the
-        // results the user already asked for.
-        //
-        // The stored setting and filter are read *before* that first request, not
-        // left to the subscriptions above. A `Flow` delivers on a later dispatch,
-        // so launching the load from `init` directly would send the first page
-        // with default state (ignoring a disabled `showSearchFilter` or missing
-        // the inherited terms) and then disagree with the UI once the flows emit.
+        // Read the stored setting and inherited filter once before updating state or
+        // issuing the initial route query, so `_uiState` transitions from the seeded
+        // skeleton directly to the hydrated state in a single emission rather than
+        // three separate updates across parallel collectors.
         viewModelScope.launch {
             val settings = readerPreferences.settings.first()
             val inherited = filterPreferences.current()
@@ -125,6 +91,31 @@ class SearchViewModel @Inject constructor(
             if (routeQuery.isNotBlank() && _uiState.value.parsed.isValid) {
                 load(page = 1, query = routeQuery.trim(), sort = _uiState.value.sort)
             }
+
+            // Continue mirroring subsequent changes made in Settings or on Home.
+            readerPreferences.settings
+                .map { it.showSearchFilter }
+                .distinctUntilChanged()
+                .onEach { showFilter ->
+                    _uiState.update { it.copy(showFilter = showFilter) }
+                }
+                .launchIn(this)
+
+            filterPreferences.filter
+                .distinctUntilChanged()
+                .onEach { filter ->
+                    _uiState.update {
+                        it.copy(
+                            inheritedFilter = filter,
+                            // Follows the feed until the user edits the panel on this
+                            // screen. After that the panels diverge on purpose -- the
+                            // edit narrows *this search* -- and an inherited change
+                            // must not quietly overwrite it mid-query.
+                            filter = if (it.filterEditedHere) it.filter else filter,
+                        )
+                    }
+                }
+                .launchIn(this)
         }
     }
 

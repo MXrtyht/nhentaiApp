@@ -98,11 +98,9 @@ data class DownloadsUiState(
     val allEntries: List<DownloadEntry> = emptyList(),
     val currentPage: Int = 1,
     /**
-     * Everything on disk, summed.
-     *
-     * Per-gallery sizes are drawn on the cards; this total is what the storage
-     * section of settings will compare against the user's chosen limit, so it is
-     * computed here rather than left for that screen to re-walk the tree.
+     * Total bytes across saved galleries currently on disk, summed from the loaded
+     * entries. Settings computes its own quota measurement via
+     * [DownloadRepository.diskUsageSummary].
      */
     val totalBytes: Long = 0,
     /**

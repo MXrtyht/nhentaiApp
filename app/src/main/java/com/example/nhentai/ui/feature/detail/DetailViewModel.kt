@@ -33,9 +33,9 @@ import javax.inject.Inject
 /**
  * Gallery detail: metadata, tags, favorite state and the reader entry point.
  *
- * Network budget on a cold open is two requests, by design:
- * 1. `GET /galleries/{id}?include=favorite` — everything except tag names
- * 2. `GET /tags/ids?ids=...` — one batched lookup for every `tag_id`
+ * Network budget on a cold open is a single request, by design:
+ * `GET /galleries/{id}?include=comments,related,favorite` — returns metadata,
+ * tag objects, related galleries, and favorite status together.
  */
 @HiltViewModel
 class DetailViewModel @Inject constructor(

@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
-import androidx.work.WorkManager
 import coil3.SingletonImageLoader
 import com.example.nhentai.data.repository.AuthRepositoryImpl
 import com.example.nhentai.data.storage.QuotaCheck
@@ -96,22 +95,6 @@ class AppStartup @Inject constructor(
                     is QuotaCheck.Allowed -> Unit
                 }
             }
-        }
-
-        // A download leaves a work record behind in every terminal state: a
-        // finished one, a failed one, a cancelled one. None of them is ever looked
-        // at again -- the downloads screen reads the filesystem, and resume works
-        // from the page files -- so they exist only to accumulate.
-        //
-        // `pruneWork()` is the only supported way to remove them. Its threshold is
-        // WorkManager's own ninety days and cannot be lowered, but it is called on
-        // every start, which means the database is trimmed at least as often as the
-        // app is opened rather than never.
-        //
-        // Deliberately not awaited: nothing depends on the result, and it runs off
-        // the main thread on WorkManager's own executor.
-        scope.launch {
-            runCatching { WorkManager.getInstance(context).pruneWork() }
         }
     }
 

@@ -20,6 +20,7 @@ import com.example.nhentai.data.local.download.DownloadMetaStore
 import com.example.nhentai.data.local.download.DownloadPaths
 import com.example.nhentai.data.local.download.DownloadTitle
 import com.example.nhentai.data.local.download.deleteGallery
+import com.example.nhentai.data.local.download.diskUsageSummaryBlocking
 import com.example.nhentai.data.local.download.totalDownloadedBytes
 import com.example.nhentai.data.preferences.ReadingProgressStore
 import com.example.nhentai.data.preferences.StoragePreferences
@@ -61,17 +62,10 @@ import javax.inject.Singleton
 /**
  * Default [DownloadRepository].
  *
- * Owns the sequence a download needs but neither worker does on its own: queue the
- * coordinator, watch the page workers land, and write the metadata once the last
- * one finishes.
- *
- * # Where progress comes from
- *
- * The filesystem, not WorkManager. Counting finished page workers would give the
- * same number, but it would be wrong after the process is killed and the queue is
- * rebuilt -- files already on disk are not re-downloaded, so the worker count
- * starts from zero again while the folder is half full. Counting files is the only
- * figure that stays correct across a restart.
+ * Enqueues a single [MangaDownloadWorker] per gallery, surfaces active progress
+ * from WorkManager's published progress `Data` (falling back to the filesystem
+ * only before the worker's first update), and reads saved/resumable galleries
+ * from disk on subscription and change signals.
  */
 @Singleton
 class DownloadRepositoryImpl @Inject constructor(
@@ -121,10 +115,9 @@ class DownloadRepositoryImpl @Inject constructor(
      */
     @OptIn(kotlinx.coroutines.FlowPreview::class)
     override fun downloadedGalleries(): Flow<List<DownloadedGallery>> =
-        // `onStart` rather than a signal in the buffer: the first read has to
-        // happen immediately, so it is emitted *before* the debounce instead of
-        // going through it. A screen that waited 150ms for its own opening scan
-        // would open empty.
+        // Emit the initial snapshot directly before `debounce` rather than seeding
+        // `changes`: the first read has to happen immediately so a screen opening
+        // does not wait 150ms and render an empty frame first.
         flow {
             emit(snapshotOnDisk())
             emitAll(changes.debounce(SIGNAL_DEBOUNCE_MS).map { snapshotOnDisk() })
@@ -557,57 +550,15 @@ class DownloadRepositoryImpl @Inject constructor(
 
     /** Single-metric count when callers only need how many galleries exist on disk. */
     override suspend fun downloadedGalleriesCount(): Int = withContext(Dispatchers.IO) {
-        val root = paths.root
-        if (!root.exists()) return@withContext 0
-        root.listFiles()
-            .orEmpty()
-            .count { dir ->
-                dir.isDirectory && paths.existingPages(dir.name.toLongOrNull() ?: -1L)
-                    .any { it.value.length() > 0 }
-            }
+        paths.diskUsageSummaryBlocking(metaStore).second
     }
 
     /** Single-metric size query; use [diskUsageSummary] when both size and count are needed. */
-    override suspend fun totalBytes(): Long = paths.totalDownloadedBytes()
+    override suspend fun totalBytes(): Long = paths.totalDownloadedBytes(metaStore)
 
-    /** Computes total downloaded bytes and gallery count in a single directory traversal. */
+    /** Computes total downloaded bytes and gallery count in a single directory pass. */
     override suspend fun diskUsageSummary(): Pair<Long, Int> = withContext(Dispatchers.IO) {
-        val root = paths.root
-        if (!root.exists()) return@withContext 0L to 0
-
-        var bytes = 0L
-        var galleryCount = 0
-
-        root.listFiles().orEmpty().forEach { entry ->
-            if (entry.isDirectory) {
-                val galleryId = entry.name.toLongOrNull()
-                var hasNonEmptyPage = false
-                entry.listFiles().orEmpty().forEach { file ->
-                    if (file.isFile && !paths.isTransientFile(file)) {
-                        val length = file.length()
-                        bytes += length
-                        if (galleryId != null &&
-                            length > 0L &&
-                            !file.name.startsWith(".") &&
-                            file.nameWithoutExtension.toIntOrNull() != null
-                        ) {
-                            hasNonEmptyPage = true
-                        }
-                    } else if (file.isDirectory) {
-                        bytes += file.walkTopDown()
-                            .filter { it.isFile && !paths.isTransientFile(it) }
-                            .sumOf { it.length() }
-                    }
-                }
-                if (hasNonEmptyPage) {
-                    galleryCount++
-                }
-            } else if (entry.isFile && !paths.isTransientFile(entry)) {
-                bytes += entry.length()
-            }
-        }
-
-        bytes to galleryCount
+        paths.diskUsageSummaryBlocking(metaStore)
     }
 
     /**

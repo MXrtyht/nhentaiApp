@@ -169,10 +169,30 @@ class StoragePreferences @Inject constructor(
     suspend fun currentPauseDownloadsOnLowBattery(): Boolean =
         pauseDownloadsOnLowBattery.first()
 
+    /**
+     * Returns true when at least [intervalMs] has elapsed since the last WorkManager
+     * history prune, atomically recording [nowMs] when true so cold starts and
+     * back-to-back downloads do not repeatedly trigger SQLite pruning transactions.
+     */
+    @Synchronized
+    fun shouldPruneWork(
+        nowMs: Long = System.currentTimeMillis(),
+        intervalMs: Long = WORK_PRUNE_INTERVAL_MS,
+    ): Boolean {
+        val lastPruned = snapshotPrefs?.getLong(KEY_LAST_WORK_PRUNE_MS, 0L) ?: 0L
+        if (lastPruned > 0L && nowMs - lastPruned < intervalMs) return false
+        snapshotPrefs?.edit()
+            ?.putLong(KEY_LAST_WORK_PRUNE_MS, nowMs)
+            ?.apply()
+        return true
+    }
+
     private companion object {
         const val SNAPSHOT_PREFS_NAME = "storage_preferences_snapshot"
         const val KEY_CACHED_LIMIT_BYTES = "cached_storage_limit_bytes"
         const val KEY_CACHED_DOWNLOADED_BYTES = "cached_downloaded_bytes"
+        const val KEY_LAST_WORK_PRUNE_MS = "last_work_prune_ms"
+        const val WORK_PRUNE_INTERVAL_MS = 24L * 60L * 60L * 1000L
         val KEY_LIMIT_BYTES = longPreferencesKey("storage_limit_bytes")
         val KEY_PAUSE_DOWNLOADS_ON_LOW_BATTERY =
             booleanPreferencesKey("pause_downloads_on_low_battery")

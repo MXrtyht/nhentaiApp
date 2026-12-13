@@ -87,30 +87,81 @@ class DownloadMetaStore @Inject constructor(
 }
 
 /**
+ * Computes total downloaded bytes and valid gallery count in a single pass.
+ *
+ * When [metaStore] is supplied, completed galleries (`completedAtEpochSeconds > 0`
+ * and `totalBytes > 0`) trust their persisted `.meta.json` `totalBytes` plus the
+ * metadata file's own length, skipping directory listing and per-page `stat()` calls.
+ * Incomplete, orphaned, or non-gallery directories fall back to scanning their entries.
+ */
+fun DownloadPaths.diskUsageSummaryBlocking(metaStore: DownloadMetaStore? = null): Pair<Long, Int> {
+    val root = root
+    if (!root.exists()) return 0L to 0
+
+    var bytes = 0L
+    var galleryCount = 0
+
+    root.listFiles().orEmpty().forEach { entry ->
+        if (entry.isDirectory) {
+            val galleryId = entry.name.toLongOrNull()
+            if (galleryId != null && metaStore != null) {
+                val meta = metaStore.readNow(galleryId)
+                if (meta != null && meta.completedAtEpochSeconds > 0L && meta.totalBytes > 0L) {
+                    val metaLen = metaFile(galleryId).takeIf { it.isFile }?.length() ?: 0L
+                    bytes += meta.totalBytes + metaLen
+                    if (meta.downloadedPages > 0) {
+                        galleryCount++
+                    }
+                    return@forEach
+                }
+            }
+
+            var hasNonEmptyPage = false
+            entry.listFiles().orEmpty().forEach { file ->
+                if (file.isFile && !isTransientFile(file)) {
+                    val length = file.length()
+                    bytes += length
+                    if (galleryId != null &&
+                        length > 0L &&
+                        !file.name.startsWith(".") &&
+                        file.nameWithoutExtension.toIntOrNull() != null
+                    ) {
+                        hasNonEmptyPage = true
+                    }
+                } else if (file.isDirectory) {
+                    bytes += file.walkTopDown()
+                        .filter { it.isFile && !isTransientFile(it) }
+                        .sumOf { it.length() }
+                }
+            }
+            if (hasNonEmptyPage) {
+                galleryCount++
+            }
+        } else if (entry.isFile && !isTransientFile(entry)) {
+            bytes += entry.length()
+        }
+    }
+
+    return bytes to galleryCount
+}
+
+/**
  * Total bytes occupied by downloaded galleries, blocking variant for callers
  * already on a worker/background thread (e.g. [totalDownloadedBytes] or [com.example.nhentai.data.storage.StorageQuota.measure]).
  */
-fun DownloadPaths.totalDownloadedBytesBlocking(): Long {
-    val root = root
-    if (!root.exists()) return 0L
-
-    return root.walkTopDown()
-        // Skip half-written files (.tmp metadata / .part page): transient and not
-        // part of any gallery's size.
-        .filter { it.isFile && !isTransientFile(it) }
-        .sumOf { it.length() }
-}
+fun DownloadPaths.totalDownloadedBytesBlocking(metaStore: DownloadMetaStore? = null): Long =
+    diskUsageSummaryBlocking(metaStore).first
 
 /**
  * Total bytes occupied by downloaded galleries.
  *
- * Walks the tree, so it belongs on a background dispatcher. Fifty galleries of two
- * hundred pages each is ten thousand files, and a `length()` per file on the main
- * thread takes hundreds of milliseconds.
+ * Walks the tree on a background dispatcher, reusing `.meta.json` byte totals
+ * for completed galleries when [metaStore] is provided.
  */
-suspend fun DownloadPaths.totalDownloadedBytes(): Long = withContext(Dispatchers.IO) {
-    totalDownloadedBytesBlocking()
-}
+suspend fun DownloadPaths.totalDownloadedBytes(metaStore: DownloadMetaStore? = null): Long =
+    withContext(Dispatchers.IO) {
+        totalDownloadedBytesBlocking(metaStore)
+    }
 
 /** Deletes one gallery's folder, pages and metadata together. */
 suspend fun DownloadPaths.deleteGallery(galleryId: Long): Boolean = withContext(Dispatchers.IO) {

@@ -3,6 +3,7 @@ package com.example.nhentai.data.storage
 import android.content.Context
 import android.util.Log
 import coil3.SingletonImageLoader
+import com.example.nhentai.data.local.download.DownloadMetaStore
 import com.example.nhentai.data.local.download.DownloadPaths
 import com.example.nhentai.data.local.download.totalDownloadedBytes
 import com.example.nhentai.data.preferences.StorageLimit
@@ -80,15 +81,16 @@ class StorageQuota @Inject constructor(
     @ApplicationContext private val context: Context,
     private val paths: DownloadPaths,
     private val preferences: StoragePreferences,
+    private val metaStore: DownloadMetaStore? = null,
 ) {
 
     /**
-     * Current usage, measured from disk. Walks the trees, so it belongs off the main thread.
-     * Also refreshes [StoragePreferences.updateCachedDownloadedBytes] so future cold starts
-     * can compute the disk cache budget without blocking on a directory walk.
+     * Current usage, measured from disk. Uses persisted `.meta.json` byte totals for
+     * completed galleries to avoid per-page `stat()` calls on FUSE storage, and refreshes
+     * [StoragePreferences.updateCachedDownloadedBytes] for future cold starts.
      */
     suspend fun measure(): StorageUsage = withContext(Dispatchers.IO) {
-        val downloaded = paths.totalDownloadedBytes()
+        val downloaded = paths.totalDownloadedBytes(metaStore)
         preferences.updateCachedDownloadedBytes(downloaded)
         StorageUsage(
             downloadsBytes = downloaded,

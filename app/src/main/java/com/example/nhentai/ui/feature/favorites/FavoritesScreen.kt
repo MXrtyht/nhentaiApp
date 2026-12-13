@@ -44,10 +44,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -138,13 +137,11 @@ fun FavoritesRoute(
 
     val favoriteMessages = favoriteMessageTexts()
     // The rate-limited notice embeds the server's own `Retry-After`, which is only
-    // known per event, so it cannot be precomputed into the map above. A context
-    // pinned to the current configuration is built here instead; that context's
-    // Resources then resolve in the selected language.
-    val configuration = LocalConfiguration.current
-    val baseContext = LocalContext.current
-    LaunchedEffect(viewModel, favoriteMessages, configuration, banners) {
-        val resources = baseContext.createConfigurationContext(configuration).resources
+    // known per event, so it cannot be precomputed into the map above. `LocalResources`
+    // is already overridden at the activity root by [ProvideLocalizedResources] to
+    // resolve in the active in-app language.
+    val resources = LocalResources.current
+    LaunchedEffect(viewModel, favoriteMessages, resources, banners) {
         viewModel.effects.collect { effect ->
             when (effect) {
                 is FavoritesEffect.ShowMessage -> banners.show(
