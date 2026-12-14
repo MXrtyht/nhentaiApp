@@ -15,10 +15,13 @@ Jetpack Compose, focused on browsing, favourites, and offline downloads.
 ## Features 🎈
 
 - **Home feed**: Explicitly paginated grid with persistent 4-group filtering (language,
-  page count, upload age `3d` / `3m` / `6m`, and sort order).
+  page count, upload age `3d` / `3m` / `6m`, and sort order), persisted on a singleton
+  store scope so leaving the screen immediately never cancels an in-flight write.
 - **Search**: Local syntax highlighting and validation with submit-on-action requests;
-  prefix tag suggestions (300 ms debounce + 32-entry cache), removable query capsules,
-  and optional inherited feed filtering (typed terms override matching filter groups).
+  prefix tag suggestions (300 ms debounce + 32-entry cache), removable query capsules
+  (atomically recomposing active filter conditions when removing terms so panel filters
+  never drop mid-transition), and optional inherited feed filtering (typed terms override
+  matching filter groups).
 - **Gallery detail**: Grouped tags, page thumbnail strip, related galleries, shared
   cover transition with `PageBar` occlusion clipping (retaining the list card's
   thumbnail source for the detail screen's lifetime when opened from a browse
@@ -37,7 +40,8 @@ Jetpack Compose, focused on browsing, favourites, and offline downloads.
   global throttling, resumable partial downloads, optional low-battery pause
   (`setRequiresBatteryNotLow`), and full offline reading.
 - **Account**: Sign-in, favourites (with cutout heart-lens search and query capsules),
-  active session management, and API keys.
+  active session management, and API keys (with standalone banner collection across
+  both sub-routes).
 - **Settings & updates**: Two-level settings organised into focused sub-groups
   (Appearance & Theme, Display & Language, Reading & Browsing; Space Quota, Download
   Strategy, Data Cleanup) covering light/dark mode, theme colour, pure-black OLED
@@ -96,8 +100,8 @@ NHENTAI_BASE_URL=https://nhentai.net/
 ./gradlew testDebugUnitTest      # Unit tests (pass --rerun-tasks after XML-only edits)
 ```
 
-Release builds enable `isMinifyEnabled = true` and `isShrinkResources = true` (~2 MB APK
-vs ~22 MB unshrunk), with `proguard-rules.pro` keeping reflective paths for Retrofit,
+Release builds enable `isMinifyEnabled = true` and `isShrinkResources = true` (~2.3 MB APK
+vs ~23.9 MB unshrunk), with `proguard-rules.pro` keeping reflective paths for Retrofit,
 `kotlinx.serialization`, WorkManager, and the Turnstile `@JavascriptInterface` bridge.
 
 ---
@@ -130,14 +134,17 @@ kotlinx.serialization, WorkManager, and Preferences DataStore (no SQLite/Room da
   only a completely unfiltered default feed hits `/galleries` (60/page); any active
   filter or non-default sort routes to `/api/v2/search` (25/page).
 - **Download engine**: One `MangaDownloadWorker` per gallery, sharing a process-wide
-  `Semaphore(2)` and `TokenBucket(2 req/s)` across concurrent workers. Page requests run
-  without `RetryBackoffInterceptor` so `fetchWithRetry` owns the single 3-attempt retry
-  budget and honours `isStopped` cleanly between attempts. Supports optional low-battery
-  pause (`setRequiresBatteryNotLow`) and suppresses WorkManager `setProgress` IPC when no
-  UI observer is active (`DownloadEvents`). `ServerReachability` probes with a 5 s connect
-  timeout before enqueue/start, and 5 consecutive page failures abort early with partial
-  metadata saved (`complete = false`) to prevent wasted background retries. Pages write to
-  `.part` before atomic rename.
+  `Semaphore(2)` and `TokenBucket(2 req/s)` across concurrent workers. Deduplicates
+  page entries and rejects empty 0-page metadata before marking completion, and uses
+  atomic `ExistingWorkPolicy.REPLACE` when restarting/resuming stalled work while
+  preserving existing pages on disk. Page requests run without `RetryBackoffInterceptor`
+  so `fetchWithRetry` owns the single 3-attempt retry budget and honours `isStopped`
+  cleanly between attempts. Supports optional low-battery pause (`setRequiresBatteryNotLow`)
+  and suppresses WorkManager `setProgress` IPC when no UI observer is active
+  (`DownloadEvents`). `ServerReachability` probes with a 5 s connect timeout before
+  enqueue/start, and 5 consecutive page failures abort early with partial metadata saved
+  (`complete = false`) to prevent wasted background retries. Pages write to `.part` before
+  atomic rename.
 - **Storage budget, cold-start & memory bounds**: `StoragePreferences` maintains a
   non-blocking `SharedPreferences` cold-start snapshot of the configured storage tier and
   last-measured download footprint so `NhentaiApplication` resolves Coil's `DiskCache`
@@ -167,11 +174,14 @@ kotlinx.serialization, WorkManager, and Preferences DataStore (no SQLite/Room da
   content (titles, tags, comments) is never translated.
 - **Refresh-rate scheduling & user activity tracking**: `DisplayRefreshRate` resolves
   `SystemDefault`, `Variable`, and `Fixed` policies along with idle revert delays
-  (`400 ms` standard, `180 ms` in the reader with idle drop when stationary);
-  `UserActivity` provides `Modifier.trackUserActivity()` for pointer and nested-scroll
-  deltas (covering separate `Dialog`/`Popup` windows) and a reference-counted
-  `ReaderRefreshRateScope` so overlapping navigation transitions do not release
-  reader refresh-rate claims prematurely.
+  (`400 ms` standard, `180 ms` in the reader with idle drop when above the panel's
+  lowest rate, while keeping fixed lowest-rate gears such as 60 Hz pinned so touch
+  input cannot boost them); `MainActivity` tracks `DisplayListener`,
+  `onConfigurationChanged`, and `ACTION_CANCEL` events across foldable and resolution
+  changes; `UserActivity` provides `Modifier.trackUserActivity()` for pointer and
+  nested-scroll deltas (covering separate `Dialog`/`Popup` windows) and a
+  reference-counted `ReaderRefreshRateScope` so overlapping navigation transitions do
+  not release reader refresh-rate claims prematurely.
 - **Self-updater**: Queries GitHub Releases via a separate Retrofit instance, compares
   semver `tag_name` against `BuildConfig.VERSION_NAME`, checks
   `canRequestPackageInstalls()` up front, launches the system installer via

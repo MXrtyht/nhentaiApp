@@ -148,6 +148,20 @@ class MangaDownloadWorker @AssistedInject constructor(
             return@withContext retryOrFail()
         }
 
+        // Deduplicate page numbers and reject empty page lists so malformed API
+        // payloads neither double-count progress nor mark 0-page folders complete.
+        val uniquePages = detail.pages.distinctBy { it.number }
+        if (uniquePages.isEmpty()) {
+            Log.w(TAG, "gallery $galleryId returned 0 pages, refusing to mark complete")
+            ensureDescribable(galleryId)
+            events.emit(DownloadEvent.Failed(galleryId, unreachable = false))
+            pruneWorkIfDue()
+            return@withContext Result.failure()
+        }
+
+        val totalPages = uniquePages.size
+        val uniquePageNumbers = uniquePages.mapTo(HashSet(totalPages)) { it.number }
+
         // Work out what is still missing before publishing anything.
         //
         // The order matters. `setProgress` replaces the whole `Data`, so an update
@@ -160,12 +174,12 @@ class MangaDownloadWorker @AssistedInject constructor(
         var presentPageBytes = 0L
         for ((pageNumber, file) in onDisk) {
             val len = file.length()
-            if (len > 0L) {
+            if (len > 0L && pageNumber in uniquePageNumbers) {
                 validPageNumbers.add(pageNumber)
                 presentPageBytes += len
             }
         }
-        val missing = detail.pages.filterNot { it.number in validPageNumbers }
+        val missing = uniquePages.filterNot { it.number in validPageNumbers }
 
         // Publish what the gallery is before fetching anything.
         //
@@ -178,7 +192,7 @@ class MangaDownloadWorker @AssistedInject constructor(
             setProgress(
                 progressData(
                     galleryId = galleryId,
-                    pageCount = detail.pages.size,
+                    pageCount = totalPages,
                     downloadedPages = validPageNumbers.size,
                     title = detail.prettyTitle,
                     thumbnailUrl = detail.thumbnailUrl,
@@ -198,17 +212,18 @@ class MangaDownloadWorker @AssistedInject constructor(
         writeMeta(
             galleryId = galleryId,
             detail = detail,
+            totalPages = totalPages,
             complete = false,
             presentPages = validPageNumbers.size,
             totalBytes = presentPageBytes,
         )
 
-        Log.d(TAG, "gallery $galleryId: ${detail.pages.size} pages, ${missing.size} to fetch")
+        Log.d(TAG, "gallery $galleryId: $totalPages pages, ${missing.size} to fetch")
 
         val outcome = downloadAll(
             galleryId = galleryId,
             pages = missing,
-            totalPages = detail.pages.size,
+            totalPages = totalPages,
             initialPresentPages = validPageNumbers.size,
             initialPageBytes = presentPageBytes,
             title = detail.prettyTitle,
@@ -220,8 +235,9 @@ class MangaDownloadWorker @AssistedInject constructor(
             writeMeta(
                 galleryId = galleryId,
                 detail = detail,
+                totalPages = totalPages,
                 complete = true,
-                presentPages = detail.pageCount,
+                presentPages = totalPages,
                 totalBytes = outcome.totalPageBytes,
             )
             Log.d(TAG, "gallery $galleryId complete")
@@ -247,6 +263,7 @@ class MangaDownloadWorker @AssistedInject constructor(
             writeMeta(
                 galleryId = galleryId,
                 detail = detail,
+                totalPages = totalPages,
                 complete = false,
                 presentPages = outcome.completedPages,
                 totalBytes = outcome.totalPageBytes,
@@ -567,6 +584,7 @@ class MangaDownloadWorker @AssistedInject constructor(
     private suspend fun writeMeta(
         galleryId: Long,
         detail: com.example.nhentai.domain.model.GalleryDetail,
+        totalPages: Int,
         complete: Boolean,
         presentPages: Int,
         totalBytes: Long,
@@ -581,8 +599,8 @@ class MangaDownloadWorker @AssistedInject constructor(
             ),
             uploadDateEpochSeconds = detail.uploadDateEpochSeconds,
             favoriteCount = detail.favoriteCount,
-            pageCount = detail.pageCount,
-            downloadedPages = if (complete) detail.pageCount else presentPages,
+            pageCount = totalPages,
+            downloadedPages = if (complete) totalPages else presentPages,
             totalBytes = totalBytes,
             // Zero marks a gallery that was never finished; the downloads screen
             // uses that to sort finished work above work in progress.

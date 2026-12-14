@@ -15,10 +15,14 @@ import com.example.nhentai.domain.model.PageOperator
 import com.example.nhentai.domain.model.UploadedRange
 import com.example.nhentai.domain.repository.GallerySortOrder
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -51,6 +55,14 @@ class FeedFilterPreferences @Inject constructor(
 ) {
 
     private val dataStore = context.feedFilterDataStore
+
+    /**
+     * Outlives any screen.
+     *
+     * Used only by [saveInBackground] so a filter committed right before the home
+     * view model is cleared still finishes writing to DataStore.
+     */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** The stored filter, or [FeedFilter]'s defaults when nothing has been chosen. */
     val filter: Flow<FeedFilter> = dataStore.data
@@ -97,6 +109,14 @@ class FeedFilterPreferences @Inject constructor(
 
             prefs[KEY_SORT] = filter.sort.name
         }
+    }
+
+    /**
+     * Persists [filter] on a store-owned scope so navigating away or clearing
+     * the calling view model cannot cancel an in-flight DataStore write.
+     */
+    fun saveInBackground(filter: FeedFilter) {
+        scope.launch { save(filter) }
     }
 
     /**

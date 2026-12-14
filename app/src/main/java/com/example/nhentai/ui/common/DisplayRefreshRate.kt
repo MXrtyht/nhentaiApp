@@ -109,11 +109,14 @@ fun resolveIdleRevertDelayMs(isReaderActive: Boolean): Long =
  * Boundary rules:
  * - Any `preferredHz <= 0` or empty [supportedRates] resolves to [RefreshRatePolicy.SystemDefault].
  * - Positive rates snap to the nearest supported rate (breaking equidistant ties toward
- *   higher Hz) and resolve to [RefreshRatePolicy.Variable] when [idleDropEnabled] is true
- *   or [isReaderActive] is true (exempting the reader from continuous fixed high-Hz lock
- *   while still boosting to [preferredHz] during touch, scroll, and zoom gestures).
- * - Resolves to [RefreshRatePolicy.Fixed] only when [idleDropEnabled] is false and
- *   [isReaderActive] is false.
+ *   higher Hz) and resolve to [RefreshRatePolicy.Variable] when [idleDropEnabled] is true,
+ *   or when [isReaderActive] is true and the effective rate exceeds the panel's lowest
+ *   supported rate (exempting the reader from continuous fixed high-Hz lock while keeping
+ *   fixed lowest-rate gears such as 60 Hz pinned so the system scheduler cannot boost them
+ *   up to 120 Hz on touch).
+ * - Resolves to [RefreshRatePolicy.Fixed] when [idleDropEnabled] is false and either
+ *   [isReaderActive] is false or [effectiveHz] is already at or below the panel's lowest
+ *   supported refresh rate.
  */
 fun resolveRefreshRatePolicy(
     supportedRates: List<Int>,
@@ -123,7 +126,13 @@ fun resolveRefreshRatePolicy(
 ): RefreshRatePolicy {
     val effectiveHz = resolveEffectiveRefreshRateHz(supportedRates, preferredHz)
     if (effectiveHz <= 0) return RefreshRatePolicy.SystemDefault
-    val effectiveIdleDropEnabled = idleDropEnabled || isReaderActive
+    val minRate = supportedRates.minOrNull()
+    val canDropBelowEffective = if (minRate != null && minRate != effectiveHz) {
+        effectiveHz > minRate
+    } else {
+        effectiveHz > BASELINE_LOW_REFRESH_RATE_HZ.roundToInt()
+    }
+    val effectiveIdleDropEnabled = idleDropEnabled || (isReaderActive && canDropBelowEffective)
     return if (effectiveIdleDropEnabled) {
         RefreshRatePolicy.Variable(peakHz = effectiveHz)
     } else {

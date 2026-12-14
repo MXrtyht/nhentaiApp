@@ -550,18 +550,9 @@ fun NhentaiApp(
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
-        // The host the queue above feeds, and the only thing that draws a
-        // banner.
-        //
-        // It has to be a child of this `Box` -- the one place that stacks over
-        // the navigation graph -- and it has to be mounted exactly once for the
-        // whole app. This call was lost when `DownloadEventHost` was deleted: that
-        // composable was what rendered the banner, so removing it removed the only
-        // host, and `BannerQueueState.show` then waited on an acknowledgement that
-        // could never arrive. Every notice in the app went silent, and each
-        // screen's `LaunchedEffect` stopped collecting after its first message.
-        //
-        // No inset handling here: `Banner` applies the status bar padding itself.
+        // Single app-wide overlay host for [bannerQueue], stacked above the
+        // navigation graph so every destination shares one sequential banner queue.
+        // `Banner` handles status-bar insets internally.
         TopBannerHost(
             queue = bannerQueue,
             modifier = Modifier.align(Alignment.TopCenter),

@@ -20,6 +20,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.nhentai.BuildConfig
+import java.net.URI
 
 /**
  * Renders a Cloudflare Turnstile widget and reports the token it produces.
@@ -53,7 +55,9 @@ fun TurnstileCaptcha(
     onToken: (String) -> Unit,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier,
+    baseUrl: String = BuildConfig.BASE_URL,
 ) {
+    val originConfig = remember(baseUrl) { resolveTurnstileOriginConfig(baseUrl) }
     // The bridge below is registered once, but the callbacks it invokes change on
     // every recomposition; reading them through these holders keeps the WebView
     // from being rebuilt just because a lambda identity changed.
@@ -127,12 +131,12 @@ fun TurnstileCaptcha(
                         // loaded page a Kotlin entry point, so the origin has to
                         // stay in known territory.
                         val host = request.url.host ?: return true
-                        return ALLOWED_HOSTS.none { allowed -> host.matchesHost(allowed) }
+                        return originConfig.allowedHosts.none { allowed -> host.matchesHost(allowed) }
                     }
                 }
 
                 loadDataWithBaseURL(
-                    TURNSTILE_ORIGIN,
+                    originConfig.originUrl,
                     turnstileHtml(siteKey),
                     "text/html",
                     "UTF-8",
@@ -215,7 +219,7 @@ private fun turnstileHtml(siteKey: String): String = """
           clearInterval(timer);
           try {
             turnstile.render('#widget', {
-              sitekey: '$siteKey',
+              sitekey: ${encodeJsStringLiteral(siteKey)},
               callback: function (token) { AndroidTurnstile.postToken(token); },
               'error-callback': function (code) { AndroidTurnstile.postError(String(code)); },
               'expired-callback': function () { AndroidTurnstile.postError('expired'); }
@@ -244,11 +248,81 @@ private const val BRIDGE_NAME = "AndroidTurnstile"
  * register. [matchesHost] accepts the domain itself and any subdomain of it, and
  * nothing else.
  */
-private val ALLOWED_HOSTS = listOf(
-    "nhentai.net",
+private val CLOUDFLARE_HOSTS = listOf(
     "cloudflare.com",
     "cloudflarechallenge.com",
 )
+
+private const val DEFAULT_TURNSTILE_HOST = "nhentai.net"
+
+/** The fallback origin the site key is registered against when [BuildConfig.BASE_URL] is invalid. */
+private const val DEFAULT_TURNSTILE_ORIGIN = "https://nhentai.net/"
+
+internal data class TurnstileOriginConfig(
+    val originUrl: String,
+    val allowedHosts: List<String>,
+)
+
+/**
+ * Derives the Turnstile document origin and allowed navigation hosts from [baseUrl],
+ * falling back to `https://nhentai.net/` if [baseUrl] is malformed.
+ */
+internal fun resolveTurnstileOriginConfig(baseUrl: String): TurnstileOriginConfig {
+    val parsed = runCatching { URI(baseUrl.trim()) }.getOrNull()
+    val scheme = parsed?.scheme?.takeIf {
+        it.equals("http", ignoreCase = true) || it.equals("https", ignoreCase = true)
+    }
+    val host = parsed?.host?.takeIf { it.isNotBlank() }
+    if (scheme == null || host == null) {
+        return TurnstileOriginConfig(
+            originUrl = DEFAULT_TURNSTILE_ORIGIN,
+            allowedHosts = listOf(DEFAULT_TURNSTILE_HOST) + CLOUDFLARE_HOSTS,
+        )
+    }
+    val portSuffix = if (parsed.port != -1) ":${parsed.port}" else ""
+    val originUrl = "${scheme.lowercase()}://$host$portSuffix/"
+    val allowedHosts = buildList {
+        add(host)
+        CLOUDFLARE_HOSTS.forEach { allowed ->
+            if (!allowed.equals(host, ignoreCase = true)) {
+                add(allowed)
+            }
+        }
+    }
+    return TurnstileOriginConfig(originUrl = originUrl, allowedHosts = allowedHosts)
+}
+
+/**
+ * Serializes [value] as a double-quoted JavaScript/JSON string literal with HTML-sensitive
+ * characters escaped so arbitrary keys cannot break out of inline script blocks.
+ */
+internal fun encodeJsStringLiteral(value: String): String = buildString(value.length + 2) {
+    append('"')
+    for (ch in value) {
+        when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\'' -> append("\\'")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            '\b' -> append("\\b")
+            '\u000C' -> append("\\f")
+            '<' -> append("\\u003C")
+            '>' -> append("\\u003E")
+            '&' -> append("\\u0026")
+            '\u2028' -> append("\\u2028")
+            '\u2029' -> append("\\u2029")
+            else -> if (ch.code < 0x20) {
+                append("\\u")
+                append(ch.code.toString(16).padStart(4, '0'))
+            } else {
+                append(ch)
+            }
+        }
+    }
+    append('"')
+}
 
 /**
  * True when this host is [domain] or a subdomain of it.
@@ -258,9 +332,6 @@ private val ALLOWED_HOSTS = listOf(
  */
 private fun String.matchesHost(domain: String): Boolean =
     equals(domain, ignoreCase = true) || endsWith(".$domain", ignoreCase = true)
-
-/** The origin the site key is registered against. */
-private const val TURNSTILE_ORIGIN = "https://nhentai.net/"
 
 /** Enough for the widget plus its iframe; the challenge itself is fixed-height. */
 private val CAPTCHA_HEIGHT = 80.dp

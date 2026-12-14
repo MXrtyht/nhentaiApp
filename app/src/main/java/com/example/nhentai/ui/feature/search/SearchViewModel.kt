@@ -77,19 +77,40 @@ class SearchViewModel @Inject constructor(
             val settings = readerPreferences.settings.first()
             val inherited = filterPreferences.current()
             _uiState.update {
+                val effectiveFilter = if (it.filterEditedHere) it.filter else inherited
                 it.copy(
                     showFilter = settings.showSearchFilter,
                     inheritedFilter = inherited,
-                    filter = if (it.filterEditedHere) it.filter else inherited,
+                    filter = effectiveFilter,
+                    sort = if (settings.showSearchFilter) effectiveFilter.sort else it.sort,
                 )
             }
 
             // The text is already in the state (see [routeQuery]); what is left is
-            // the request. A malformed query is left un-sent, matching what
-            // `submit` does -- the field keeps it, with its complaint, for the user
-            // to fix.
-            if (routeQuery.isNotBlank() && _uiState.value.parsed.isValid) {
-                load(page = 1, query = routeQuery.trim(), sort = _uiState.value.sort)
+            // the request. Check the live state rather than [routeQuery] because the
+            // user may have cleared or removed terms while DataStore was loading.
+            // A malformed query is left un-sent, matching what `submit` does -- the
+            // field keeps it, with its complaint, for the user to fix.
+            val current = _uiState.value
+            val pendingQuery = current.activeTypedQuery.trim()
+            if (pendingQuery.isNotBlank() && current.parsed.isValid) {
+                val activeFilter = if (current.showFilter) current.filter else FeedFilter()
+                val expectedSort = if (current.showFilter) activeFilter.sort else current.sort
+                val expectedQuery = if (activeFilter.hasQueryTerms) {
+                    QueryComposer.compose(
+                        typed = pendingQuery,
+                        filter = activeFilter,
+                        parsed = current.parsed,
+                    )
+                } else {
+                    pendingQuery
+                }
+                if (loadJob == null ||
+                    current.activeQuery != expectedQuery ||
+                    current.activeSort != expectedSort
+                ) {
+                    load(page = 1, query = pendingQuery, sort = current.sort)
+                }
             }
 
             // Continue mirroring subsequent changes made in Settings or on Home.
@@ -313,11 +334,19 @@ class SearchViewModel @Inject constructor(
         val parsed = SearchQueryParser.parse(trimmed)
 
         _uiState.update {
+            val filter = if (it.showFilter) it.filter else FeedFilter()
+            val effective = if (trimmed.isEmpty() || !parsed.isValid) {
+                trimmed
+            } else if (filter.hasQueryTerms) {
+                QueryComposer.compose(typed = trimmed, filter = filter, parsed = parsed)
+            } else {
+                trimmed
+            }
             it.copy(
                 query = trimmed,
                 parsed = parsed,
                 activeTypedQuery = trimmed,
-                activeQuery = trimmed,
+                activeQuery = effective,
             )
         }
 

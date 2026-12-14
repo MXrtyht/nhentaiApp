@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,13 +80,14 @@ fun AboutSettingsSection(
     }
 
     // The offer, shown once a release is found. Declining simply dismisses: no
-    // download is started, no request is made, and the row goes back to idle.
+    // download is started, no request is made, and the row keeps showing the
+    // available version.
     val available = state as? UpdateState.Available
-    if (available != null && !showOffer) {
-        // Entering the Available state is what raises the dialog. Guarded by a
-        // local flag rather than driven straight from the state so dismissing it
-        // does not immediately reopen it on the next recomposition.
-        showOffer = true
+    LaunchedEffect(available) {
+        // Entering the Available state is what raises the dialog. Driven from a
+        // keyed effect rather than the composition body so dismissing it does not
+        // immediately reopen it on the next recomposition.
+        showOffer = available != null
     }
 
     if (showOffer && available != null) {

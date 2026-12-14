@@ -29,6 +29,7 @@
 # The API surface is an interface with suspend functions; keep both the methods
 # and the generic signatures the converter reads.
 -keep interface com.example.nhentai.data.remote.NhentaiApi { *; }
+-keep interface com.example.nhentai.data.remote.UpdateApi { *; }
 
 # ---------------------------------------------------------------------------
 # kotlinx.serialization DTOs

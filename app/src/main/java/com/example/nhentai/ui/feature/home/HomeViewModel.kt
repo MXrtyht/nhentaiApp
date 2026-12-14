@@ -319,49 +319,6 @@ class HomeViewModel @Inject constructor(
         val current = _uiState.value.filter
         if (filter == current) return
 
-        // Fire-and-forget on purpose, and the risk that carries is real.
-        //
-        // The write is not awaited: `applyFilter` is not a suspend function, and the
-        // sheet has already dismissed by the time a result could be used. Awaited or
-        // not, the edit runs in `viewModelScope`, which is cancelled when the view
-        // model clears -- so a screen torn down around the save can lose it, the
-        // filter then applies once, and it is gone on the next launch.
-        //
-        // # How narrow the window actually is
-        //
-        // It is not "the whole write", and it is not nothing either. Two of the three
-        // moments are pinned against a real DataStore in
-        // `ReadingProgressStoreCancellationTest`:
-        //
-        //  - a launch whose scope is cancelled before it is scheduled never runs, so
-        //    the write is lost;
-        //  - a transform still running when the scope is cancelled is interrupted, and
-        //    that update is dropped -- cleanly, and without taking the store with it.
-        //
-        // The third moment -- cancelled after the transform finished, while `edit`
-        // waits on the actor's ack -- is expected to commit, but is *not* pinned: the
-        // ack returns inside the same round trip, so the window cannot be hit reliably
-        // and a test that passed for the wrong reason would be worse than none.
-        //
-        // That third moment is also why this rarely bites in practice.
-        // `filterPreferences.save` does its work in a transform that touches no disk
-        // and never suspends for long, so it is almost never the row that fails. The
-        // first row is the one this comment used to describe wrongly, by saying
-        // DataStore "orders the edit ahead of the scope's cancellation". It does not:
-        // what interrupts a write is that the transform runs under
-        // `withContext(callerContext)` inside `DataStoreImpl.transformAndWrite`, so it
-        // carries *this* scope's job rather than the write actor's.
-        //
-        // Not fixed, only understood. A revision that cares should await the write, or
-        // hand it to a scope that outlives the view model the way
-        // `ReadingProgressStore.recordInBackground` does -- and should keep the launch
-        // last, so the in-memory state has already moved on by the time the view model
-        // could be torn down.
-        //
-        // An earlier comment here claimed the opposite, that this was "not
-        // fire-and-forget", which described a fix that was never applied.
-        viewModelScope.launch { filterPreferences.save(filter) }
-
         // Page 1, and the previous cards dropped -- both halves describe a result set
         // the new filter replaced.
         //
@@ -378,6 +335,10 @@ class HomeViewModel @Inject constructor(
             )
         }
         loadPage(1)
+
+        // Persist on the singleton store's scope after updating in-memory state so
+        // tearing down the screen cannot cancel the DataStore write mid-flight.
+        filterPreferences.saveInBackground(filter)
     }
 
     /** Clears every filter but the sort, restoring the plain newest-first feed. */

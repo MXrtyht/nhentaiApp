@@ -18,9 +18,11 @@ import com.example.nhentai.domain.repository.GallerySortOrder
 import com.example.nhentai.testutil.MainDispatcherRule
 import com.example.nhentai.testutil.testGallery
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.Runs
+import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -137,11 +139,12 @@ class FeedEndpointRoutingTest {
     private fun viewModel(
         repository: RecordingGalleryRepository,
         stored: FeedFilter = FeedFilter(),
-    ): HomeViewModel {
-        val preferences = mockk<FeedFilterPreferences>().apply {
+        preferences: FeedFilterPreferences = mockk<FeedFilterPreferences>().apply {
             coEvery { current() } returns stored
             coEvery { save(any()) } just Runs
-        }
+            every { saveInBackground(any()) } just Runs
+        },
+    ): HomeViewModel {
         return HomeViewModel(
             galleryRepository = repository,
             configRepository = FakeConfigRepository(),
@@ -222,15 +225,22 @@ class FeedEndpointRoutingTest {
     @Test
     fun `committing a filter re-routes the request`() = runTest {
         val repository = RecordingGalleryRepository()
-        val viewModel = viewModel(repository)
+        val preferences = mockk<FeedFilterPreferences>().apply {
+            coEvery { current() } returns FeedFilter()
+            coEvery { save(any()) } just Runs
+            every { saveInBackground(any()) } just Runs
+        }
+        val viewModel = viewModel(repository, preferences = preferences)
+        val updated = FeedFilter(languageTagId = LANGUAGE_ID, languageValue = "chinese")
 
         advanceUntilIdle()
-        viewModel.applyFilter(FeedFilter(languageTagId = LANGUAGE_ID, languageValue = "chinese"))
+        viewModel.applyFilter(updated)
         advanceUntilIdle()
 
         val last = repository.calls.last() as RecordingGalleryRepository.Call.Search
         assertEquals("language:chinese", last.query)
         assertEquals(1, last.page)
+        verify(exactly = 1) { preferences.saveInBackground(updated) }
     }
 
     @Test

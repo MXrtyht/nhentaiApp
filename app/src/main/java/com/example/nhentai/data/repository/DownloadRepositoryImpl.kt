@@ -428,32 +428,20 @@ class DownloadRepositoryImpl @Inject constructor(
             .build()
 
         runCatching {
-            if (restart) {
-                // Drop whatever request is already registered for this gallery
-                // before adding a new one.
-                //
-                // `ExistingWorkPolicy.KEEP` -- the right default -- silently
-                // ignores the new request when one already exists. That is correct
-                // for a second tap on a download that is genuinely running, and
-                // wrong for the case this parameter exists for: a request that is
-                // stuck in ENQUEUED, never picked up again by JobScheduler, which
-                // no amount of tapping can revive because KEEP keeps discarding
-                // the replacement. Deleting first is the only way out of that
-                // state, and it is safe here because the pages already on disk are
-                // left alone -- the worker resumes from the folder, not from the
-                // work record.
-                //
-                // Not awaited: the new request is unique-work, so it takes the
-                // place of the old one as soon as both operations land, and
-                // blocking the caller on a database round trip would make the
-                // play button feel stalled for no gain.
-                workManager.cancelUniqueWork(coordinatorName(galleryId))
-            }
-
+            // `ExistingWorkPolicy.KEEP` -- the right default -- silently ignores
+            // the new request when one already exists, preventing a second tap
+            // on a running download from queueing a duplicate coordinator.
+            //
+            // When `restart` is true (e.g. a download stuck in ENQUEUED or being
+            // explicitly resumed), `ExistingWorkPolicy.REPLACE` atomically cancels
+            // and replaces any existing work record in a single database step,
+            // avoiding the race between an async `cancelUniqueWork` and a
+            // subsequent `KEEP` enqueue. Already-downloaded pages on disk are
+            // preserved and skipped by the replacement worker.
             workManager
                 .beginUniqueWork(
                     coordinatorName(galleryId),
-                    ExistingWorkPolicy.KEEP,
+                    if (restart) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
                     request,
                 )
                 .enqueue()

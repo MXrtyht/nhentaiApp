@@ -53,9 +53,13 @@ import kotlinx.coroutines.launch
  * Instead the gesture is routed to Compose's back dispatcher, where the NavHost's
  * fade runs.
  *
- * Also applies the user's preferred display refresh rate to the window both
- * whenever the preference changes and on [onResume] (so returning from system
- * settings or background restores the requested mode).
+ * Also manages window display refresh-rate scheduling across variable and fixed
+ * modes: boosts to the preferred rate during touch/scroll activity and hands
+ * scheduling back to the system after inactivity when idle drop is active (or
+ * while the immersive reader is active via [ReaderRefreshRateScope]), restores the
+ * requested mode on [onResume], and re-evaluates modes across multi-display,
+ * foldable, and resolution changes via [DisplayManager.DisplayListener] and
+ * [onConfigurationChanged].
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -202,6 +206,16 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    /**
+     * Re-evaluates display refresh-rate modes when configuration changes (such as
+     * foldable posture or resolution switches) do not emit a matching
+     * [DisplayManager.DisplayListener.onDisplayChanged] callback first.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        refreshDisplayModeIfConfigurationChanged()
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN,
@@ -209,6 +223,7 @@ class MainActivity : ComponentActivity() {
             MotionEvent.ACTION_POINTER_DOWN,
             MotionEvent.ACTION_POINTER_UP,
             MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL,
             -> notifyUserInteraction()
         }
         return super.dispatchTouchEvent(ev)
@@ -244,10 +259,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun refreshDisplayModeIfConfigurationChanged(displayId: Int) {
+    /**
+     * Re-applies the active refresh-rate policy whenever the current display's
+     * mode list or resolution snapshot changes. When [changedDisplayId] is omitted
+     * (via [onConfigurationChanged]) or the active display ID itself switched,
+     * the snapshot comparison still runs unconditionally.
+     */
+    private fun refreshDisplayModeIfConfigurationChanged(changedDisplayId: Int? = null) {
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         val activeDisplay = findActiveDisplay() ?: return
-        if (displayId != activeDisplay.displayId) return
+        if (
+            changedDisplayId != null &&
+            changedDisplayId != activeDisplay.displayId &&
+            lastDisplayConfigSnapshot?.displayId == activeDisplay.displayId
+        ) {
+            return
+        }
         val snapshot = activeDisplay.toConfigSnapshot()
         if (snapshot == lastDisplayConfigSnapshot) return
         lastDisplayConfigSnapshot = snapshot

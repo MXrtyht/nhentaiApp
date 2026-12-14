@@ -35,6 +35,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -742,7 +744,7 @@ private fun SystemBarsVisibility(hidden: Boolean) {
 }
 
 private fun View.hideSystemBars() {
-    val window = (context as? Activity)?.window ?: return
+    val window = context.findActivity()?.window ?: return
     WindowCompat.getInsetsController(window, this).apply {
         systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -751,8 +753,18 @@ private fun View.hideSystemBars() {
 }
 
 private fun View.showSystemBars() {
-    val window = (context as? Activity)?.window ?: return
+    val window = context.findActivity()?.window ?: return
     WindowCompat.getInsetsController(window, this).show(WindowInsetsCompat.Type.systemBars())
+}
+
+/**
+ * Unwraps [ContextWrapper] chains (such as in-app locale or theme wrappers around
+ * `LocalView.current.context`) to locate the hosting [Activity] window.
+ */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext?.takeIf { it !== this }?.findActivity()
+    else -> null
 }
 
 /** Fallback ratio (~A4 portrait) for pages with missing dimensions. */

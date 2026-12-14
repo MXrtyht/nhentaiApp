@@ -75,8 +75,9 @@ data class ThemeSettings(
 
 /**
  * Stores the user's theme and display preferences: [ThemeSettings.accent],
- * [ThemeSettings.mode], [ThemeSettings.neutralSurfaces], and
- * [ThemeSettings.preferredRefreshRateHz].
+ * [ThemeSettings.mode], [ThemeSettings.neutralSurfaces],
+ * [ThemeSettings.preferredRefreshRateHz], and
+ * [ThemeSettings.idleRefreshRateDropEnabled].
  *
  * The full Material colour scheme is still derived from those inputs on each
  * composition rather than persisted directly, so palette algorithm updates take

@@ -43,6 +43,50 @@ fun SettingsSessionsRoute(
         viewModel.loadSessions()
     }
 
+    CollectAccountEffects(viewModel)
+
+    SessionsScreen(
+        modifier = modifier,
+        state = state,
+        onRevoke = viewModel::revokeSession,
+    )
+}
+
+/**
+ * API keys destination.
+ *
+ * Collects [AccountViewModel.effects] via [CollectAccountEffects] for the same
+ * reason as [SettingsSessionsRoute]: [SettingsSectionScreen] is not composed
+ * while a standalone sub-route is active.
+ */
+@Composable
+fun SettingsApiKeysRoute(
+    modifier: Modifier = Modifier,
+    viewModel: AccountViewModel = hiltViewModel(),
+) {
+    val state by viewModel.apiKeys.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.loadApiKeys()
+    }
+
+    CollectAccountEffects(viewModel)
+
+    ApiKeysScreen(
+        modifier = modifier,
+        state = state,
+        onCreate = viewModel::createApiKey,
+        onDismissCreated = viewModel::dismissCreatedKey,
+        onRevoke = viewModel::revokeApiKey,
+    )
+}
+
+/**
+ * Forwards one-shot [AccountEffect.Message] emissions to [LocalBannerQueue]
+ * while a standalone account sub-destination is on screen.
+ */
+@Composable
+private fun CollectAccountEffects(viewModel: AccountViewModel) {
     val banners = LocalBannerQueue.current
     val messages = accountMessageTexts()
     LaunchedEffect(viewModel, messages, banners) {
@@ -51,9 +95,6 @@ fun SettingsSessionsRoute(
                 is AccountEffect.Message -> banners.show(
                     BannerMessage(
                         text = messages.getValue(effect.message),
-                        // Signing another device out is the only outcome this
-                        // screen produces, and it is what the user asked for --
-                        // a success tone would be reading as an achievement.
                         tone = when (effect.message) {
                             AccountMessage.SignedIn,
                             AccountMessage.Created,
@@ -70,31 +111,4 @@ fun SettingsSessionsRoute(
             }
         }
     }
-
-    SessionsScreen(
-        modifier = modifier,
-        state = state,
-        onRevoke = viewModel::revokeSession,
-    )
-}
-
-/** API keys destination. */
-@Composable
-fun SettingsApiKeysRoute(
-    modifier: Modifier = Modifier,
-    viewModel: AccountViewModel = hiltViewModel(),
-) {
-    val state by viewModel.apiKeys.collectAsStateWithLifecycle()
-
-    LaunchedEffect(Unit) {
-        viewModel.loadApiKeys()
-    }
-
-    ApiKeysScreen(
-        modifier = modifier,
-        state = state,
-        onCreate = viewModel::createApiKey,
-        onDismissCreated = viewModel::dismissCreatedKey,
-        onRevoke = viewModel::revokeApiKey,
-    )
 }

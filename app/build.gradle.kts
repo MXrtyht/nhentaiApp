@@ -60,8 +60,8 @@ android {
         applicationId = "com.example.nhentai"
         minSdk = 26
         targetSdk = 37
-        versionCode = 15
-        versionName = "1.4.6"
+        versionCode = 16
+        versionName = "1.4.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -74,6 +74,9 @@ android {
         // anyone who unzips it, and it would spend its owner's rate-limit budget
         // on a stranger's traffic -- see AuthInterceptor for the full reasoning.
         // Authenticated requests carry the signed-in user's own token instead.
+        //
+        // Intentionally pinned to a fixed client identifier rather than tracking
+        // `versionName` so HTTP traffic signatures stay stable across app releases.
         buildConfigField("String", "USER_AGENT", "\"NhentaiClient/1.0.0 (android)\"")
     }
 

@@ -21,6 +21,8 @@ external_build_system/
 
 # Screenshots and recordings captured during development
 .artifacts/
+/s*.png
+/RELEASE_*.md
 
 # Keystore and signing material
 #

@@ -162,13 +162,8 @@ fun SearchField(
                 visualTransformation = highlightTransformation,
             )
 
-            // One trailing affordance, never two.
-            //
-            // The clear button used to sit here while a collapsed-state close button
-            // sat just outside the pill, so a non-empty query showed two identical X
-            // marks side by side with no way to tell which did what. There is no
-            // collapsed state any more, and the close button went with it -- this is
-            // the only X in the row.
+            // One trailing affordance inside the pill: clears the input text while
+            // editing, separate from the collapsed capsule bar's dismiss action.
             if (value.text.isNotEmpty()) {
                 IconButton(onClick = onClear) {
                     Icon(

@@ -152,9 +152,13 @@ fun PersonalizationSettingsSection(
 
     // 2. Display & Language: variable/fixed hardware frame-rate gears and UI locale.
     SettingsSection(title = stringResource(R.string.settings_group_display_language)) {
+        // Single-mode > 60 Hz LTPO panels can still drop to lower refresh rates via
+        // preferredDisplayModeId = 0; only single-mode <= 60 Hz panels lack idle drop.
+        val isSingleStandardRate = supportedRefreshRates.size <= 1 &&
+            (supportedRefreshRates.firstOrNull() ?: 0) <= 60
         SettingsRow(
             title = stringResource(R.string.settings_refresh_rate_variable_title),
-            description = if (supportedRefreshRates.size <= 1) {
+            description = if (isSingleStandardRate) {
                 stringResource(R.string.settings_refresh_rate_variable_single_rate_desc)
             } else {
                 stringResource(R.string.settings_refresh_rate_variable_desc)
