@@ -8,12 +8,13 @@ import com.example.nhentai.BuildConfig
 import com.example.nhentai.data.local.update.UpdatePackageStore
 import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.data.remote.UpdateApi
-import com.example.nhentai.data.remote.apiCall
 import com.example.nhentai.domain.model.UpdateInfo
 import com.example.nhentai.domain.model.isUpdateAvailable
 import com.example.nhentai.domain.repository.InstallProgress
 import com.example.nhentai.domain.repository.UpdateRepository
+import com.example.nhentai.domain.repository.UpdateStorageException
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -21,7 +22,11 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
+import retrofit2.HttpException
+import java.io.EOFException
 import java.io.File
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -48,7 +53,7 @@ class UpdateRepositoryImpl @Inject constructor(
 
     override val currentVersionName: String = BuildConfig.VERSION_NAME
 
-    override suspend fun checkForUpdate(): Result<UpdateInfo?> = apiCall {
+    override suspend fun checkForUpdate(): Result<UpdateInfo?> = githubCall {
         api.getLatestRelease(
             owner = UpdateApi.REPO_OWNER,
             repo = UpdateApi.REPO_NAME,
@@ -86,7 +91,11 @@ class UpdateRepositoryImpl @Inject constructor(
     override fun downloadAndInstall(update: UpdateInfo): Flow<InstallProgress> = flow {
         val target = packageStore.packageFile(update.versionName)
         val partial = packageStore.partialFile(update.versionName)
-        packageStore.ensureDirectory()
+        try {
+            packageStore.ensureDirectory()
+        } catch (e: IOException) {
+            throw UpdateStorageException(e)
+        }
 
         try {
             download(update, partial) { fraction -> emit(InstallProgress.Downloading(fraction)) }
@@ -95,8 +104,12 @@ class UpdateRepositoryImpl @Inject constructor(
             // that is whole. The installer reads this file; a truncated one would
             // fail with a parse error rather than something the user can act on.
             if (!partial.renameTo(target)) {
-                partial.copyTo(target, overwrite = true)
-                partial.delete()
+                try {
+                    partial.copyTo(target, overwrite = true)
+                    partial.delete()
+                } catch (e: IOException) {
+                    throw UpdateStorageException(e)
+                }
             }
 
             emit(install(target))
@@ -106,6 +119,22 @@ class UpdateRepositoryImpl @Inject constructor(
             throw e
         }
     }.flowOn(Dispatchers.IO)
+
+    /**
+     * Runs a GitHub API call and maps transport, HTTP (including GitHub's 403
+     * primary rate-limit responses), and payload failures into [ApiException].
+     */
+    private suspend fun <T> githubCall(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: HttpException) {
+        Result.failure(e.toGitHubApiException())
+    } catch (e: IOException) {
+        Result.failure(ApiException.Network(e))
+    } catch (e: Exception) {
+        Result.failure(ApiException.Serialization(e))
+    }
 
     /**
      * Streams [update] to [destination], reporting progress.
@@ -122,24 +151,65 @@ class UpdateRepositoryImpl @Inject constructor(
     ) {
         val request = Request.Builder().url(update.downloadUrl).build()
 
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw ApiException.Server(response.code, "APK download failed (${response.code})")
+        val response = try {
+            httpClient.newCall(request).execute()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            throw ApiException.Network(e)
+        }
+
+        response.use { res ->
+            if (!res.isSuccessful) {
+                throw mapGitHubHttpError(
+                    code = res.code,
+                    retryAfterHeader = res.header("Retry-After"),
+                    rateLimitRemainingHeader = res.header("X-RateLimit-Remaining"),
+                    rateLimitResetHeader = res.header("X-RateLimit-Reset"),
+                    bodyMessage = res.body.readGitHubErrorMessage(),
+                )
             }
 
-            val body = response.body
-            val total = body.contentLength().takeIf { it > 0 } ?: update.sizeBytes
+            // Captive portals and proxy block pages commonly answer 200 OK with
+            // an HTML page instead of the APK binary.
+            val contentType = res.header("Content-Type")
+            if (contentType != null && contentType.startsWith("text/html", ignoreCase = true)) {
+                throw ApiException.Serialization(
+                    IOException("Unexpected HTML response ($contentType) instead of APK"),
+                )
+            }
+
+            val body = res.body
+            val contentLength = body.contentLength()
+            val total = contentLength.takeIf { it > 0 } ?: update.sizeBytes
             val buffer = ByteArray(BUFFER_BYTES)
 
-            body.byteStream().use { input ->
-                destination.outputStream().use { output ->
-                    var copied = 0L
-                    var lastReported = -1f
+            val output = try {
+                destination.outputStream()
+            } catch (e: IOException) {
+                throw UpdateStorageException(e)
+            }
 
+            var copied = 0L
+            var lastReported = -1f
+
+            body.byteStream().use { input ->
+                output.use { out ->
                     while (true) {
-                        val read = input.read(buffer)
+                        val read = try {
+                            input.read(buffer)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: IOException) {
+                            throw ApiException.Network(e)
+                        }
                         if (read == -1) break
-                        output.write(buffer, 0, read)
+
+                        try {
+                            out.write(buffer, 0, read)
+                        } catch (e: IOException) {
+                            throw UpdateStorageException(e)
+                        }
                         copied += read
 
                         if (total > 0) {
@@ -153,6 +223,12 @@ class UpdateRepositoryImpl @Inject constructor(
                         }
                     }
                 }
+            }
+
+            if (contentLength > 0 && copied < contentLength) {
+                throw ApiException.Serialization(
+                    EOFException("Incomplete APK download: $copied / $contentLength bytes"),
+                )
             }
         }
     }
@@ -213,3 +289,68 @@ class UpdateRepositoryImpl @Inject constructor(
         const val PROGRESS_STEP = 0.01f
     }
 }
+
+private fun HttpException.toGitHubApiException(): ApiException {
+    val response = response()
+    val headers = response?.headers()
+    return mapGitHubHttpError(
+        code = code(),
+        retryAfterHeader = headers?.get("Retry-After"),
+        rateLimitRemainingHeader = headers?.get("X-RateLimit-Remaining"),
+        rateLimitResetHeader = headers?.get("X-RateLimit-Reset"),
+        bodyMessage = response?.errorBody().readGitHubErrorMessage(),
+    )
+}
+
+internal fun mapGitHubHttpError(
+    code: Int,
+    retryAfterHeader: String?,
+    rateLimitRemainingHeader: String?,
+    rateLimitResetHeader: String?,
+    bodyMessage: String?,
+    nowEpochSeconds: Long = System.currentTimeMillis() / 1000L,
+): ApiException {
+    // GitHub's unauthenticated REST API reports primary rate-limit exhaustion
+    // with HTTP 403 + `X-RateLimit-Remaining: 0` (or `429` for secondary limits).
+    // Recognising both avoids misreporting shared-proxy rate limits as generic errors.
+    val isRateLimited = code == 429 || (
+        code == 403 && (
+            rateLimitRemainingHeader?.trim() == "0" ||
+                bodyMessage?.contains("rate limit", ignoreCase = true) == true
+            )
+        )
+    if (isRateLimited) {
+        val retryAfterSeconds = retryAfterHeader?.trim()?.toLongOrNull()
+            ?: rateLimitResetHeader?.trim()?.toLongOrNull()?.let { reset ->
+                (reset - nowEpochSeconds).coerceAtLeast(1L)
+            }
+        return ApiException.RateLimited(
+            retryAfterSeconds = retryAfterSeconds,
+            message = bodyMessage ?: "GitHub rate limit exceeded ($code)",
+        )
+    }
+
+    return when (code) {
+        401, 403 -> ApiException.Unauthorized(
+            code = code,
+            message = bodyMessage ?: "GitHub access denied ($code)",
+        )
+
+        404 -> ApiException.NotFound(bodyMessage ?: "Release or asset not found (404)")
+        in 500..599 -> ApiException.Server(code, bodyMessage ?: "GitHub server error ($code)")
+        else -> ApiException.BadRequest(code, bodyMessage ?: "Request failed ($code)")
+    }
+}
+
+private fun ResponseBody?.readGitHubErrorMessage(): String? = try {
+    val raw = this?.string().orEmpty().trim()
+    when {
+        raw.isEmpty() -> null
+        else -> GITHUB_MESSAGE_FIELD.find(raw)?.groupValues?.getOrNull(1)
+            ?: raw.take(200).ifBlank { null }
+    }
+} catch (_: Exception) {
+    null
+}
+
+private val GITHUB_MESSAGE_FIELD = "\"(?:message|error)\"\\s*:\\s*\"([^\"]*)\"".toRegex()

@@ -6,12 +6,13 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import dagger.hilt.android.qualifiers.ApplicationContext
 import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.domain.model.UpdateInfo
 import com.example.nhentai.domain.repository.InstallProgress
 import com.example.nhentai.domain.repository.UpdateRepository
+import com.example.nhentai.domain.repository.UpdateStorageException
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -21,7 +22,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import javax.inject.Inject
+import javax.net.ssl.SSLException
+
+/** Which stage of the update flow produced a failure. */
+enum class UpdateFailurePhase {
+    Check,
+    Download,
+}
 
 /** What the update row is currently doing. */
 sealed interface UpdateState {
@@ -73,22 +83,33 @@ sealed interface UpdateState {
     data class NeedsInstallPermission(val update: UpdateInfo) : UpdateState
 
     /** The check or the download failed. */
-    data class Failed(val error: UpdateError) : UpdateState
+    data class Failed(
+        val error: UpdateError,
+        val phase: UpdateFailurePhase = UpdateFailurePhase.Check,
+    ) : UpdateState
 }
 
 /** Failures, named rather than phrased. */
 sealed interface UpdateError {
+    data object Timeout : UpdateError
+    data object Dns : UpdateError
+    data object Tls : UpdateError
     data object Network : UpdateError
     data class RateLimited(val retryAfterSeconds: Long?) : UpdateError
-    data object Server : UpdateError
+    data object NotFound : UpdateError
+    data class AccessDenied(val code: Int) : UpdateError
+    data class Server(val code: Int) : UpdateError
+    data object InvalidResponse : UpdateError
+    data object Storage : UpdateError
     data object Generic : UpdateError
 }
 
 /** One-shot outcomes reported as a banner. */
-enum class UpdateMessage {
-    AlreadyUpToDate,
-    DownloadFailed,
-    InstallBlocked,
+sealed interface UpdateMessage {
+    data object AlreadyUpToDate : UpdateMessage
+    data class CheckFailed(val error: UpdateError) : UpdateMessage
+    data class DownloadFailed(val error: UpdateError) : UpdateMessage
+    data object InstallBlocked : UpdateMessage
 
     /**
      * The check stopped because installing is not allowed.
@@ -98,7 +119,7 @@ enum class UpdateMessage {
      * simply idle again. A banner is what makes that a reported outcome instead of
      * a tap that appeared to do nothing.
      */
-    InstallPermissionDeclined,
+    data object InstallPermissionDeclined : UpdateMessage
 }
 
 /**
@@ -220,7 +241,12 @@ class UpdateViewModel @Inject constructor(
                     }
                 },
                 onFailure = { error ->
-                    _uiState.value = UpdateState.Failed(error.toUpdateError())
+                    val updateError = error.toUpdateError()
+                    _uiState.value = UpdateState.Failed(
+                        error = updateError,
+                        phase = UpdateFailurePhase.Check,
+                    )
+                    _effects.send(UpdateMessage.CheckFailed(updateError))
                 },
             )
         }
@@ -262,8 +288,12 @@ class UpdateViewModel @Inject constructor(
                 // the repository has already removed the partial file.
                 if (error is CancellationException) throw error
 
-                _uiState.value = UpdateState.Failed(error.toUpdateError())
-                _effects.send(UpdateMessage.DownloadFailed)
+                val updateError = error.toUpdateError()
+                _uiState.value = UpdateState.Failed(
+                    error = updateError,
+                    phase = UpdateFailurePhase.Download,
+                )
+                _effects.send(UpdateMessage.DownloadFailed(updateError))
             }
         }
     }
@@ -297,13 +327,32 @@ class UpdateViewModel @Inject constructor(
         }
         runCatching { context.startActivity(intent) }
     }
+}
 
-    private fun Throwable.toUpdateError(): UpdateError = when (val e = this) {
-        is ApiException.RateLimited -> UpdateError.RateLimited(e.retryAfterSeconds)
-        is ApiException.Network -> UpdateError.Network
-        is ApiException.Server -> UpdateError.Server
-        // GitHub answers 404 when the repository has no published release. That
-        // is not something the user can act on, so it reads as generic.
-        else -> UpdateError.Generic
+internal fun Throwable.toUpdateError(): UpdateError = when (val e = this) {
+    is ApiException.RateLimited -> UpdateError.RateLimited(e.retryAfterSeconds)
+    is ApiException.Network -> classifyNetworkError(e.cause ?: e)
+    is ApiException.NotFound -> UpdateError.NotFound
+    is ApiException.Unauthorized -> UpdateError.AccessDenied(e.code)
+    is ApiException.Server -> UpdateError.Server(e.code)
+    is ApiException.Serialization,
+    is ApiException.BadRequest,
+    -> UpdateError.InvalidResponse
+
+    is UpdateStorageException -> UpdateError.Storage
+    else -> UpdateError.Generic
+}
+
+private fun classifyNetworkError(error: Throwable): UpdateError {
+    var current: Throwable? = error
+    val seen = HashSet<Throwable>()
+    while (current != null && seen.add(current)) {
+        when (current) {
+            is SocketTimeoutException -> return UpdateError.Timeout
+            is UnknownHostException -> return UpdateError.Dns
+            is SSLException -> return UpdateError.Tls
+        }
+        current = current.cause
     }
+    return UpdateError.Network
 }

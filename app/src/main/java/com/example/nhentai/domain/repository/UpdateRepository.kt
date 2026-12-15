@@ -2,6 +2,7 @@ package com.example.nhentai.domain.repository
 
 import com.example.nhentai.domain.model.UpdateInfo
 import kotlinx.coroutines.flow.Flow
+import java.io.IOException
 
 /**
  * Checks for a published release and installs it.
@@ -72,3 +73,10 @@ sealed interface InstallProgress {
      */
     data object NeedsInstallPermission : InstallProgress
 }
+
+/**
+ * Thrown when writing or moving the downloaded APK file fails on local storage
+ * (for example, insufficient free space), as opposed to a network or HTTP error.
+ */
+class UpdateStorageException(cause: Throwable) :
+    IOException(cause.message ?: "Failed to save update package", cause)

@@ -5,12 +5,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nhentai.R
+import com.example.nhentai.ui.feature.settings.account.AccountMessage
 import com.example.nhentai.ui.feature.settings.account.AccountViewModel
 import com.example.nhentai.ui.feature.settings.account.AuthFormScreen
 import com.example.nhentai.ui.feature.settings.account.RegisterFields
@@ -37,12 +39,31 @@ fun SettingsSignInRoute(
 
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var submittedSignIn by rememberSaveable { mutableStateOf(false) }
 
-    // A successful sign-in flips the shared state; the screen reacts by leaving
-    // rather than staying on a form that no longer applies.
+    // Enqueues the banner into the root queue before popping so the collector is
+    // not cancelled mid-flight when navigation unwinds this destination.
+    CollectAccountEffects(
+        viewModel = viewModel,
+        useNonSuspendingShow = true,
+    ) { message ->
+        if (message == AccountMessage.SignedIn) {
+            submittedSignIn = false
+            onSignedIn()
+        }
+    }
+
+    LaunchedEffect(uiState.isBusy, uiState.isSignedIn) {
+        if (!uiState.isBusy && !uiState.isSignedIn) {
+            submittedSignIn = false
+        }
+    }
+
+    // Handles entering (or restoring) this route while already signed in without
+    // bypassing the post-submit effect handler above during an active sign-in.
     val isSignedIn = uiState.isSignedIn
-    LaunchedEffect(isSignedIn) {
-        if (isSignedIn) onSignedIn()
+    LaunchedEffect(isSignedIn, submittedSignIn) {
+        if (isSignedIn && !submittedSignIn) onSignedIn()
     }
 
     val title = stringResource(R.string.auth_title_sign_in)
@@ -55,7 +76,10 @@ fun SettingsSignInRoute(
         error = uiState.error?.text(),
         siteKey = siteKey,
         siteKeyError = siteKeyError,
-        onSubmit = { token -> viewModel.signIn(username, password, token) },
+        onSubmit = { token ->
+            submittedSignIn = true
+            viewModel.signIn(username, password, token)
+        },
     ) {
         SignInFields(
             username = username,
@@ -80,10 +104,27 @@ fun SettingsRegisterRoute(
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
+    var submittedRegister by rememberSaveable { mutableStateOf(false) }
+
+    CollectAccountEffects(
+        viewModel = viewModel,
+        useNonSuspendingShow = true,
+    ) { message ->
+        if (message == AccountMessage.Created) {
+            submittedRegister = false
+            onRegistered()
+        }
+    }
+
+    LaunchedEffect(uiState.isBusy, uiState.isSignedIn) {
+        if (!uiState.isBusy && !uiState.isSignedIn) {
+            submittedRegister = false
+        }
+    }
 
     val isSignedIn = uiState.isSignedIn
-    LaunchedEffect(isSignedIn) {
-        if (isSignedIn) onRegistered()
+    LaunchedEffect(isSignedIn, submittedRegister) {
+        if (isSignedIn && !submittedRegister) onRegistered()
     }
 
     // Caught before submitting: registration allows three attempts an hour, and
@@ -106,7 +147,10 @@ fun SettingsRegisterRoute(
         error = error,
         siteKey = siteKey,
         siteKeyError = siteKeyError,
-        onSubmit = { token -> viewModel.register(username, email, password, token) },
+        onSubmit = { token ->
+            submittedRegister = true
+            viewModel.register(username, email, password, token)
+        },
     ) {
         RegisterFields(
             username = username,

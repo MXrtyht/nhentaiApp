@@ -353,6 +353,7 @@ fun NhentaiApp(
                     onRegisterClick = { navController.navigate(Destination.SettingsRegister.route) },
                     onSessionsClick = { navController.navigate(Destination.SettingsSessions.route) },
                     onApiKeysClick = { navController.navigate(Destination.SettingsApiKeys.route) },
+                    chrome = chrome,
                 )
             }
 

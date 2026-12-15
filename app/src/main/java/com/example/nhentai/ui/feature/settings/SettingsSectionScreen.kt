@@ -1,34 +1,23 @@
 package com.example.nhentai.ui.feature.settings
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.nhentai.BuildConfig
 import com.example.nhentai.R
-import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.data.preferences.ReaderSettings
 import com.example.nhentai.ui.common.LanguageViewModel
 import com.example.nhentai.ui.component.BannerMessage
 import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.LocalBannerQueue
-import com.example.nhentai.ui.feature.settings.account.AccountEffect
-import com.example.nhentai.ui.feature.settings.account.AccountMessage
 import com.example.nhentai.ui.feature.settings.account.AccountViewModel
-import com.example.nhentai.ui.feature.settings.account.accountMessageTexts
 import com.example.nhentai.ui.feature.settings.components.SettingsDetailScaffold
-import com.example.nhentai.ui.feature.settings.components.SettingsSection
 import com.example.nhentai.ui.feature.settings.sections.AboutSettingsSection
 import com.example.nhentai.ui.feature.settings.sections.AccountSettingsSection
 import com.example.nhentai.ui.feature.settings.sections.PersonalizationSettingsSection
@@ -37,19 +26,16 @@ import com.example.nhentai.ui.navigation.ChromeVisibility
 import com.example.nhentai.ui.navigation.SettingsSectionKey
 import com.example.nhentai.ui.navigation.rememberChromeVisibility
 import com.example.nhentai.ui.theme.ThemeViewModel
-import kotlinx.coroutines.launch
 
 /**
  * One section of Settings, pushed from the landing list.
  *
- * A single composable switched on [section] rather than four screens: they share the
- * whole frame -- title, scroll behaviour, the corner button, the snackbar that
- * reports what a clear just did -- and only the body differs. Four near-identical
- * files would be four places to fix the next bug in that frame.
- *
- * The effect plumbing lives here for the same reason. Account and storage both
- * report outcomes through snackbars, and a snackbar host has to be above whatever
- * emits it, so it belongs to the frame rather than to each section's body.
+ * A single route entry switched on [section] rather than four separate screens:
+ * all four sections share the same [SettingsDetailScaffold] frame -- title, scroll
+ * behaviour, and shared [chrome] reset -- while each section's own ViewModel(s),
+ * lifecycle effects, and [LocalBannerQueue] collectors are scoped inside its
+ * corresponding branch so opening one section does not instantiate or run side
+ * effects (such as storage disk measurement) for the others.
  */
 @Composable
 fun SettingsSectionRoute(
@@ -60,17 +46,61 @@ fun SettingsSectionRoute(
     onApiKeysClick: () -> Unit,
     modifier: Modifier = Modifier,
     chrome: ChromeVisibility = rememberChromeVisibility(),
+) {
+    SettingsDetailScaffold(
+        title = stringResource(section.labelResId),
+        modifier = modifier,
+        chrome = chrome,
+    ) {
+        when (section) {
+            SettingsSectionKey.ACCOUNT -> AccountSectionRoute(
+                onSignInClick = onSignInClick,
+                onRegisterClick = onRegisterClick,
+                onSessionsClick = onSessionsClick,
+                onApiKeysClick = onApiKeysClick,
+            )
+
+            SettingsSectionKey.PERSONALIZATION -> PersonalizationSectionRoute()
+
+            SettingsSectionKey.STORAGE -> StorageSectionRoute()
+
+            // No title: the screen's own heading already says "About".
+            SettingsSectionKey.ABOUT -> AboutSectionRoute()
+        }
+    }
+}
+
+@Composable
+private fun AccountSectionRoute(
+    onSignInClick: () -> Unit,
+    onRegisterClick: () -> Unit,
+    onSessionsClick: () -> Unit,
+    onApiKeysClick: () -> Unit,
     viewModel: AccountViewModel = hiltViewModel(),
-    storageViewModel: StorageViewModel = hiltViewModel(),
-    readerPreferences: ReaderPreferences = hiltViewModel<SettingsPreferencesHolder>().preferences,
-    updateViewModel: UpdateViewModel = hiltViewModel(),
+) {
+    val accountState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    CollectAccountEffects(viewModel)
+
+    AccountSettingsSection(
+        state = accountState,
+        onSignInClick = onSignInClick,
+        onRegisterClick = onRegisterClick,
+        onSessionsClick = onSessionsClick,
+        onApiKeysClick = onApiKeysClick,
+        // Signing out stays on this screen, so the confirmation is collected
+        // here rather than by whoever navigated in.
+        onSignOut = { viewModel.signOut() },
+    )
+}
+
+@Composable
+private fun PersonalizationSectionRoute(
+    preferencesHolder: SettingsPreferencesHolder = hiltViewModel(),
     themeViewModel: ThemeViewModel = hiltViewModel(),
     languageViewModel: LanguageViewModel = hiltViewModel(),
 ) {
-    val accountState by viewModel.uiState.collectAsStateWithLifecycle()
-    val storageState by storageViewModel.uiState.collectAsStateWithLifecycle()
-    val updateState by updateViewModel.uiState.collectAsStateWithLifecycle()
-    val readerSettings by readerPreferences.settings
+    val readerSettings by preferencesHolder.preferences.settings
         .collectAsStateWithLifecycle(initialValue = ReaderSettings())
 
     // These are *not* the instances MainActivity renders from, and it is worth
@@ -96,41 +126,30 @@ fun SettingsSectionRoute(
     val themeSettings by themeViewModel.settings.collectAsStateWithLifecycle()
     val language by languageViewModel.language.collectAsStateWithLifecycle()
 
-    val scope = rememberCoroutineScope()
+    PersonalizationSettingsSection(
+        settings = readerSettings,
+        theme = themeSettings,
+        language = language,
+        onAccentChange = themeViewModel::setAccent,
+        onThemeModeChange = themeViewModel::setMode,
+        onNeutralSurfacesChange = themeViewModel::setNeutralSurfaces,
+        onVariableRefreshRateChange = themeViewModel::setVariableRefreshRateHz,
+        onFixedRefreshRateChange = themeViewModel::setFixedRefreshRateHz,
+        onLanguageChange = languageViewModel::setLanguage,
+        onPrefetchPageCountChange = preferencesHolder::setPrefetchPageCount,
+        onDimEnabledChange = preferencesHolder::setDimEnabled,
+        onShowSearchFilterChange = preferencesHolder::setShowSearchFilter,
+    )
+}
 
-    // The app-wide queue, not one owned by this frame. Account and storage both
-    // report through it, and so does everything else -- which is what lets a
-    // sign-out confirmation look like a download notice.
+@Composable
+private fun StorageSectionRoute(
+    storageViewModel: StorageViewModel = hiltViewModel(),
+) {
+    val storageState by storageViewModel.uiState.collectAsStateWithLifecycle()
     val banners = LocalBannerQueue.current
-
-    val accountMessages = accountMessageTexts()
-    LaunchedEffect(viewModel, accountMessages, banners) {
-        viewModel.effects.collect { effect ->
-            when (effect) {
-                is AccountEffect.Message -> banners.show(
-                    BannerMessage(
-                        text = accountMessages.getValue(effect.message),
-                        // Signing in and creating an account succeeded; signing
-                        // out is not a success, just something the user asked
-                        // for, so it keeps the neutral tone.
-                        tone = when (effect.message) {
-                            AccountMessage.SignedIn,
-                            AccountMessage.Created,
-                            -> BannerTone.Success
-
-                            AccountMessage.SignedOut,
-                            AccountMessage.SignedOutEverywhere,
-                            AccountMessage.DeviceSignedOut,
-                            AccountMessage.KeyRevoked,
-                            -> BannerTone.Info
-                        },
-                    ),
-                )
-            }
-        }
-    }
-
     val storageMessages = storageMessageTexts()
+
     LaunchedEffect(storageViewModel, storageMessages, banners) {
         storageViewModel.effects.collect { effect ->
             when (effect) {
@@ -139,8 +158,12 @@ fun SettingsSectionRoute(
                         text = storageMessages.getValue(effect.message),
                         // Freeing space worked; failing to free it did not.
                         tone = when (effect.message) {
+                            StorageMessage.CacheCleared,
+                            StorageMessage.ProgressCleared,
+                            StorageMessage.DownloadsDeleted,
+                            -> BannerTone.Success
+
                             StorageMessage.DeleteDownloadsFailed -> BannerTone.Error
-                            else -> BannerTone.Success
                         },
                     ),
                 )
@@ -148,23 +171,49 @@ fun SettingsSectionRoute(
         }
     }
 
-    // The update row's own reports, which had no collector at all until now:
-    // `UpdateMessage` was emitted into a channel nothing subscribed to, so
-    // "already up to date" and a failed download were both silent.
-    val updateMessages = updateMessageTexts()
-    LaunchedEffect(updateViewModel, updateMessages, banners) {
+    // Sizes are re-measured on every return rather than held from first composition:
+    // the user may have been downloading, reading, or clearing something in another
+    // tab, and a storage screen showing yesterday's numbers is worse than no numbers.
+    LifecycleResumeEffect(storageViewModel) {
+        storageViewModel.measure()
+        onPauseOrDispose { }
+    }
+
+    StorageSettingsSection(
+        state = storageState,
+        onLimitChange = storageViewModel::setLimit,
+        onPauseDownloadsOnLowBatteryChange = storageViewModel::setPauseDownloadsOnLowBattery,
+        onClearImageCache = storageViewModel::clearImageCache,
+        onClearReadingProgress = storageViewModel::clearReadingProgress,
+        onClearDownloads = storageViewModel::clearDownloads,
+    )
+}
+
+@Composable
+private fun AboutSectionRoute(
+    updateViewModel: UpdateViewModel = hiltViewModel(),
+) {
+    val updateState by updateViewModel.uiState.collectAsStateWithLifecycle()
+    val banners = LocalBannerQueue.current
+
+    // The update row's own reports: check failures, download failures, permission
+    // prompts, and up-to-date notices all surface here with specific cause text.
+    val resources = LocalResources.current
+    val updateBannerFormatter = remember(resources) { UpdateBannerFormatter(resources) }
+    LaunchedEffect(updateViewModel, updateBannerFormatter, banners) {
         updateViewModel.effects.collect { message ->
             banners.show(
                 BannerMessage(
-                    text = updateMessages.getValue(message),
+                    text = updateBannerFormatter.format(message),
                     tone = when (message) {
                         // A refusal of permission is the user's own decision, not
-                        // a fault; the two failures are the only errors here.
+                        // a fault; check/download/install failures are errors.
                         UpdateMessage.InstallPermissionDeclined,
                         UpdateMessage.AlreadyUpToDate,
                         -> BannerTone.Info
 
-                        UpdateMessage.DownloadFailed,
+                        is UpdateMessage.CheckFailed,
+                        is UpdateMessage.DownloadFailed,
                         UpdateMessage.InstallBlocked,
                         -> BannerTone.Error
                     },
@@ -182,79 +231,21 @@ fun SettingsSectionRoute(
         onPauseOrDispose { }
     }
 
-    // Sizes are re-measured on every return rather than held from first composition:
-    // the user may have been downloading, reading, or clearing something in another
-    // tab, and a storage screen showing yesterday's numbers is worse than no numbers.
-    LifecycleResumeEffect(storageViewModel) {
-        storageViewModel.measure()
-        onPauseOrDispose { }
-    }
-
-    SettingsDetailScaffold(
-        title = stringResource(section.labelResId),
-        modifier = modifier,
-        chrome = chrome,
-    ) {
-        when (section) {
-            SettingsSectionKey.ACCOUNT -> AccountSettingsSection(
-                state = accountState,
-                onSignInClick = onSignInClick,
-                onRegisterClick = onRegisterClick,
-                onSessionsClick = onSessionsClick,
-                onApiKeysClick = onApiKeysClick,
-                // Signing out stays on this screen, so the confirmation has to be
-                // shown here rather than by whoever navigated in.
-                onSignOut = { viewModel.signOut() },
-            )
-
-            SettingsSectionKey.PERSONALIZATION -> PersonalizationSettingsSection(
-                settings = readerSettings,
-                theme = themeSettings,
-                language = language,
-                onAccentChange = themeViewModel::setAccent,
-                onThemeModeChange = themeViewModel::setMode,
-                onNeutralSurfacesChange = themeViewModel::setNeutralSurfaces,
-                onVariableRefreshRateChange = themeViewModel::setVariableRefreshRateHz,
-                onFixedRefreshRateChange = themeViewModel::setFixedRefreshRateHz,
-                onLanguageChange = languageViewModel::setLanguage,
-                onPrefetchPageCountChange = { count ->
-                    scope.launch { readerPreferences.setPrefetchPageCount(count) }
-                },
-                onDimEnabledChange = { enabled ->
-                    scope.launch { readerPreferences.setDimEnabled(enabled) }
-                },
-                onShowSearchFilterChange = { enabled ->
-                    scope.launch { readerPreferences.setShowSearchFilter(enabled) }
-                },
-            )
-
-            SettingsSectionKey.STORAGE -> StorageSettingsSection(
-                state = storageState,
-                onLimitChange = storageViewModel::setLimit,
-                onPauseDownloadsOnLowBatteryChange = storageViewModel::setPauseDownloadsOnLowBattery,
-                onClearImageCache = storageViewModel::clearImageCache,
-                onClearReadingProgress = storageViewModel::clearReadingProgress,
-                onClearDownloads = storageViewModel::clearDownloads,
-            )
-
-            // No title: the screen's own heading already says "About".
-            SettingsSectionKey.ABOUT -> AboutSettingsSection(
-                state = updateState,
-                versionText = stringResource(
-                    R.string.settings_version,
-                    updateViewModel.currentVersion,
-                ),
-                onCheckForUpdate = updateViewModel::checkForUpdate,
-                onDownloadAndInstall = updateViewModel::downloadAndInstall,
-                onCancelDownload = updateViewModel::cancelDownload,
-                onOpenInstallPermission = updateViewModel::openInstallPermissionSettings,
-            )
-        }
-    }
+    AboutSettingsSection(
+        state = updateState,
+        versionText = stringResource(
+            R.string.settings_version,
+            updateViewModel.currentVersion,
+        ),
+        onCheckForUpdate = updateViewModel::checkForUpdate,
+        onDownloadAndInstall = updateViewModel::downloadAndInstall,
+        onCancelDownload = updateViewModel::cancelDownload,
+        onOpenInstallPermission = updateViewModel::openInstallPermissionSettings,
+    )
 }
 
 /**
- * Turns each [StorageMessage] into the text for its snackbar.
+ * Turns each [StorageMessage] into the text for its banner.
  *
  * Built once per composition as a whole map rather than resolved per event: the
  * `stringResource` calls have to happen during composition, and an effect that
@@ -267,18 +258,4 @@ private fun storageMessageTexts(): Map<StorageMessage, String> = mapOf(
     StorageMessage.ProgressCleared to stringResource(R.string.storage_msg_progress_cleared),
     StorageMessage.DownloadsDeleted to stringResource(R.string.storage_msg_downloads_deleted),
     StorageMessage.DeleteDownloadsFailed to stringResource(R.string.storage_err_delete_downloads),
-)
-
-/**
- * Turns each [UpdateMessage] into the text for its banner.
- *
- * Same shape and same reason as [storageMessageTexts].
- */
-@Composable
-private fun updateMessageTexts(): Map<UpdateMessage, String> = mapOf(
-    UpdateMessage.AlreadyUpToDate to stringResource(R.string.settings_update_uptodate),
-    UpdateMessage.DownloadFailed to stringResource(R.string.settings_update_failed),
-    UpdateMessage.InstallBlocked to stringResource(R.string.settings_update_need_permission),
-    UpdateMessage.InstallPermissionDeclined to
-        stringResource(R.string.settings_update_permission_declined),
 )

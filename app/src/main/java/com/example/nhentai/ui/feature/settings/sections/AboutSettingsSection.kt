@@ -29,8 +29,9 @@ import androidx.compose.ui.unit.dp
 import com.example.nhentai.R
 import com.example.nhentai.domain.model.UpdateInfo
 import com.example.nhentai.ui.common.trackUserActivity
-import com.example.nhentai.ui.feature.settings.UpdateError
+import com.example.nhentai.ui.feature.settings.UpdateFailurePhase
 import com.example.nhentai.ui.feature.settings.UpdateState
+import com.example.nhentai.ui.feature.settings.describe
 import com.example.nhentai.ui.feature.settings.components.SettingsRow
 import com.example.nhentai.ui.feature.settings.components.SettingsSection
 
@@ -177,7 +178,12 @@ private fun UpdateRow(
         )
 
         is UpdateState.Failed -> SettingsRow(
-            title = stringResource(R.string.settings_update_failed),
+            title = stringResource(
+                when (state.phase) {
+                    UpdateFailurePhase.Check -> R.string.settings_update_failed
+                    UpdateFailurePhase.Download -> R.string.settings_update_download_failed
+                },
+            ),
             icon = Icons.Outlined.Refresh,
             description = state.error.describe(),
             onClick = onCheckForUpdate,
@@ -282,15 +288,6 @@ private fun UpdateOfferDialog(
             }
         },
     )
-}
-
-/** One line explaining a failure, in the user's language. */
-@Composable
-private fun UpdateError.describe(): String = when (this) {
-    UpdateError.Network -> stringResource(R.string.err_no_connection)
-    is UpdateError.RateLimited -> stringResource(R.string.err_rate_limited_short)
-    UpdateError.Server -> stringResource(R.string.err_title_unknown)
-    UpdateError.Generic -> stringResource(R.string.err_title_unknown)
 }
 
 /**
