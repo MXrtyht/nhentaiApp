@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -38,7 +39,6 @@ import com.example.nhentai.domain.model.NewApiKey
 import com.example.nhentai.ui.common.trackUserActivity
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 /**
  * API keys belonging to the account.
@@ -240,7 +240,10 @@ private fun CreatedKeyDialog(created: NewApiKey, onDismiss: () -> Unit) {
     )
 }
 
+@Composable
 private fun formatEpoch(epochSeconds: Long): String {
-    val formatter = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
-    return formatter.format(Date(epochSeconds * 1000))
+    val locale = LocalConfiguration.current.locales[0]
+    return remember(epochSeconds, locale) {
+        SimpleDateFormat("d MMM yyyy", locale).format(Date(epochSeconds * 1000))
+    }
 }

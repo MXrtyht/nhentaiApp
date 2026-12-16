@@ -5,10 +5,10 @@ import kotlinx.serialization.Serializable
 
 /**
  * `GalleryListItem` — lightweight gallery used by every list endpoint
- * (`/galleries`, `/galleries/tagged`, `/search`, `/favorites`, ...).
+ * (`/galleries`, `/search`, `/favorites`, ...).
  *
- * Note that only `tag_ids` is present; tag names must be resolved through
- * `GET /tags/ids` (max 100 ids per call).
+ * Note that only `tag_ids` is present. List cards derive the language badge from
+ * those ids; full tag objects are only returned by the detail endpoint.
  */
 @Serializable
 data class GalleryListItemDto(

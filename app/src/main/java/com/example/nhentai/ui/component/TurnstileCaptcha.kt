@@ -48,7 +48,12 @@ import java.net.URI
  * Tokens are single-use and expire after a couple of minutes, so the widget is
  * kept off screen until a sign-in is actually being attempted, and torn down
  * once the attempt finishes.
+ *
+ * The `JavascriptInterface` lint error on [WebView.addJavascriptInterface] is a
+ * false positive: the methods of [TurnstileBridge] below are annotated, but lint
+ * loses the concrete type through the inline `remember { ... }` return value.
  */
+@SuppressLint("JavascriptInterface")
 @Composable
 fun TurnstileCaptcha(
     siteKey: String,
@@ -64,7 +69,7 @@ fun TurnstileCaptcha(
     val currentOnToken by rememberUpdatedState(onToken)
     val currentOnError by rememberUpdatedState(onError)
 
-    val bridge = remember {
+    val bridge: TurnstileBridge = remember {
         TurnstileBridge(
             onToken = { currentOnToken(it) },
             onError = { currentOnError(it) },

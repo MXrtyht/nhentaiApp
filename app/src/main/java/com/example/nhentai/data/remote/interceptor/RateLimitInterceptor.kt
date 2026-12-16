@@ -10,9 +10,9 @@ import java.util.concurrent.TimeUnit
  *
  * The nhentai API meters each route separately and the numbers are small enough
  * that a normal screen can exhaust one of them without noticing: `/search` is
- * 10/min and `/galleries/popular` is 8/min, anonymously. Firing requests as fast
- * as the user taps therefore breaks the app on its own first launch, and the
- * only feedback is a `429` that arrives after the fact.
+ * 10/min and the listing endpoints are 15/min, anonymously. Firing requests as
+ * fast as the user taps therefore breaks the app on its own first launch, and
+ * the only feedback is a `429` that arrives after the fact.
  *
  * So requests are paced here, before they leave. Each route keeps a sliding
  * window of recent call timestamps; when the window is full the call waits for

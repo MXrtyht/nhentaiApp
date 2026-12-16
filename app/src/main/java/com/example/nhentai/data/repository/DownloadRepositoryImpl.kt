@@ -386,10 +386,10 @@ class DownloadRepositoryImpl @Inject constructor(
 
         // Refuse rather than start something that cannot fit.
         //
-        // The cache is not cleared here on purpose: that is a startup remedy, and
-        // doing it on every download tap would clear, refill and clear again as the
-        // user browses between downloads. By the time the user is asking for a
-        // gallery to be saved, the honest answer if it will not fit is to say so.
+        // `storageQuota.check()` may first clear Coil's image cache -- the only
+        // cache it is allowed to drop without permission -- and then reports
+        // whether the download still cannot fit. If it still cannot, only the user
+        // can fix it by deleting downloads or raising the limit.
         val quota = storageQuota.check()
         if (quota is QuotaCheck.Exceeded) {
             Log.w(TAG, "not queueing $galleryId: storage limit reached")
@@ -577,12 +577,26 @@ class DownloadRepositoryImpl @Inject constructor(
      */
     private fun progressFor(galleryId: Long, coordinator: CoordinatorInfo?): DownloadProgress? {
         val dir = paths.galleryDir(galleryId)
-        val meta = metaStore.readNow(galleryId)
 
         // Neither a folder nor a queued coordinator means this gallery is not
         // downloading -- it is either finished (and therefore in the saved list)
         // or never started.
         if (!dir.exists() && coordinator == null) return null
+
+        // A running coordinator publishes title, thumbnail and page count in its
+        // first progress update. Once those are present, reading and decoding the
+        // .meta.json file on every 500ms tick is redundant; keep it only as the
+        // fallback for the window before that first update, or when a field was
+        // not published.
+        val meta = if (
+            coordinator == null ||
+            coordinator.title == null ||
+            coordinator.thumbnailUrl == null
+        ) {
+            metaStore.readNow(galleryId)
+        } else {
+            null
+        }
 
         // The page count comes from the coordinator, which published it after
         // fetching the gallery's detail; the filesystem is only consulted when

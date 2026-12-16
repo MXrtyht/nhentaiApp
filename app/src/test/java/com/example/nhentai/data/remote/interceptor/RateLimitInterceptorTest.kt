@@ -67,11 +67,11 @@ class RateLimitInterceptorTest {
 
     @Test
     fun `an exhausted budget is released rather than waited out`() {
-        // /galleries/popular allows 8/min. The ninth call's slot is most of a
-        // window away, which is past the ceiling the interceptor will sit
-        // through, so it is sent immediately and the server gets to answer.
+        // /search allows 10/min. The eleventh call's slot is most of a window
+        // away, which is past the ceiling the interceptor will sit through, so it
+        // is sent immediately and the server gets to answer.
         //
-        // This used to assert the opposite -- that the ninth call blocked and
+        // This used to assert the opposite -- that the extra call blocked and
         // reported a throttle. That behaviour cost the user eight seconds before
         // an error they were going to get anyway, which is a bad trade on a
         // network where a dropped proxy, not a polite 429, is the usual failure.
@@ -81,14 +81,14 @@ class RateLimitInterceptorTest {
 
         val client = client(onThrottled = { _, _ -> throttledCount++ })
 
-        repeat(8) { client.newCall(request("/api/v2/galleries/popular")).execute().close() }
+        repeat(10) { client.newCall(request("/api/v2/search")).execute().close() }
 
         val start = System.nanoTime()
-        client.newCall(request("/api/v2/galleries/popular")).execute().close()
+        client.newCall(request("/api/v2/search")).execute().close()
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
 
         assertTrue(
-            "the ninth call must not be held back, took ${elapsedMs}ms",
+            "the eleventh call must not be held back, took ${elapsedMs}ms",
             elapsedMs < 1_000,
         )
         assertEquals(
@@ -96,7 +96,7 @@ class RateLimitInterceptorTest {
             0,
             throttledCount,
         )
-        assertEquals(9, server.requestCount)
+        assertEquals(11, server.requestCount)
     }
 
     @Test
@@ -131,9 +131,8 @@ class RateLimitInterceptorTest {
 
     @Test
     fun `concurrent callers racing for the last slot are serialised`() {
-        // 6 concurrent calls against a route with a 6/min budget: all should
-        // succeed without any of them waiting, because together they exactly
-        // fill the window.
+        // 6 concurrent calls against the 10/min search route: all should succeed
+        // without waiting, because together they fit well inside the window.
         repeat(10) { server.enqueue(MockResponse().setResponseCode(200)) }
         val client = client()
         val failures = AtomicInteger()
@@ -145,7 +144,7 @@ class RateLimitInterceptorTest {
             repeat(6) {
                 pool.submit {
                     try {
-                        client.newCall(request("/api/v2/galleries/popular")).execute().close()
+                        client.newCall(request("/api/v2/search")).execute().close()
                     } catch (e: Exception) {
                         failures.incrementAndGet()
                     } finally {
@@ -158,7 +157,7 @@ class RateLimitInterceptorTest {
 
             assertEquals("no call should have failed", 0, failures.get())
             assertTrue(
-                "6 calls within an 8/min budget must not block each other, took ${elapsedMs}ms",
+                "6 calls within a 10/min budget must not block each other, took ${elapsedMs}ms",
                 elapsedMs < 2_000,
             )
         } finally {

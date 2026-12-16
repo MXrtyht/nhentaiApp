@@ -60,8 +60,8 @@ android {
         applicationId = "com.example.nhentai"
         minSdk = 26
         targetSdk = 37
-        versionCode = 18
-        versionName = "1.4.9"
+        versionCode = 19
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -203,6 +203,7 @@ configurations.configureEach {
 dependencies {
     // AndroidX core
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

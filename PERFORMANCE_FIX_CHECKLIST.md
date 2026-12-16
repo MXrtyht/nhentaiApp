@@ -1,6 +1,6 @@
 # 性能优化审查与修复清单（按优先级排序）
 
-本文档整理了代码库性能审查中发现并已落地的 13 项高收益优化与交互稳定性修复，并按照**收益成本比（ROI）**、**并发阻塞风险**以及**用户直观体验敏感度**划分为四个执行梯队。
+本文档整理了代码库性能审查中发现并已落地的 14 项高收益优化与交互稳定性修复，并按照**收益成本比（ROI）**、**并发阻塞风险**以及**用户直观体验敏感度**划分为四个执行梯队。
 
 ---
 
@@ -180,4 +180,16 @@
   - `ReaderScreen.kt`（`ReaderRoute` 类注释：同步为纵向 `LazyColumn` 与窗口解码上限）
   - `DetailViewModel.kt`（`DetailViewModel` 类注释：同步为单次 `include=comments,related,favorite` 请求）
   - `README.md` & `README.en.md`（补充详情页从列表点入时保留同源缩略图复用 Coil 内存缓存、从下载页或冷启动/深链进入时优先本地首图的行为说明）
-  - `PERFORMANCE_FIX_CHECKLIST.md`（同步第 5 项实现细节与第 10–13 项修复记录）
+  - `PERFORMANCE_FIX_CHECKLIST.md`（同步第 5 项实现细节与第 10–14 项修复记录）
+
+### - [x] 14. 以图搜本（soutubot.moe 异步接口）图像预处理与结果映射
+- **优先级**：P1（中高 — 降低上传流量与冗余内存分配，并避免标题反查耗尽 `/api/v2/search` 配额）
+- **涉及位置**：
+  - `ImageSearchViewModel.kt`（`readAndPrepareImageBytes`、`prepareForJpegUpload`、`persistPreparedImageCache`）
+  - `ImageSearchRepositoryImpl.kt`（`searchByImage`、`awaitResult`、`loadResult`、`extractMatches`、`buildGallery`）
+- **根本原因**：
+  1. `readAndPrepareImageBytes` 对同一个 `content://` URI 重复打开 3 次 `InputStream`（测尺寸、读 EXIF、采样解码），`prepareForJpegUpload` 在无需旋转与缩放时仍分配全尺寸 `ARGB_8888` 位图拷贝，且 `1600 px @ Q88` 上传包体达 ~430 KB；同时 Photo Picker 临时 URI 在进程重建或切页返回后可能抛出 `SecurityException`。
+  2. SauceNAO 的 nhentai 索引较旧，且只返回标题元数据，需要额外 `/api/v2/search` 标题反查，最坏情况下可连续发起 18 次请求耗尽限流预算；改用 soutubot.moe 后，其结果是异步任务（需轮询、结果可能内联或需按 `result_id` 二次取回），且混有多个图源。
+- **已落地实现**：
+  - 改为单次流式读取 URI 并在方向/尺寸/透明度均满足条件时直接压缩原 `Bitmap`，输出规格调整为 `1024 px @ Q82`（约 120 KB），同步写入 `cacheDir/image_search_cache`（最多保留 5 份）供权限过期重试兜底；
+  - `ImageSearchRepositoryImpl` 生成 UUID 提交 `POST /api/search/jobs/{jobId}`（`image_processing_enabled=true`、`factor=1.2`、`metadata_mode=display`、`top_k=50`），每 1 秒轮询至完成（最多 60 次），兼容内联 `result` 与 `GET /api/results/{result_id}` 两种取回方式；仅保留 `source_key=nhentai`、相似度 `≥ 28%` 的结果，按 gallery ID 去重并按分数排序，直接映射标题、语言与页数，移除 SauceNAO API Key 配置与标题反查逻辑。

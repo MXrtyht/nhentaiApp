@@ -71,10 +71,9 @@ enum class StorageLimit(val bytes: Long) {
  *
  * # What the limit covers
  *
- * Everything the app writes that is not small and irreplaceable: the image cache,
- * the downloaded galleries, and the WorkManager database. Not the reading-progress
- * file, which is a few kilobytes and would be a perverse thing to delete to save
- * space.
+ * Everything the app writes that is large and replaceable: the image cache and
+ * the downloaded galleries. WorkManager's bookkeeping database and the
+ * reading-progress file are not counted here.
  *
  * # Why a limit exists at all
  *

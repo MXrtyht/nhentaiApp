@@ -5,9 +5,9 @@ package com.example.nhentai.data.remote.interceptor
  * v2 API.
  *
  * The server meters each endpoint separately and the numbers are not uniform --
- * `/search` allows 10 requests a minute anonymously while `/galleries/popular`
- * allows only 8, and a single screen can easily touch both. Treating "the API"
- * as one bucket would either throttle far too early or blow through the tighter
+ * `/search` allows 10 requests a minute anonymously while the listing endpoints
+ * allow 15 -- and a single screen can easily touch both. Treating "the API" as
+ * one bucket would either throttle far too early or blow through the tighter
  * endpoint's budget, so the quota is keyed by route.
  *
  * Authenticated budgets (a signed-in user's token) are roughly double the
@@ -34,7 +34,8 @@ internal data class RateLimitRule(
  * Matching is done on the *shape* of the path rather than the literal string,
  * because ids are embedded in the URL: `/api/v2/galleries/12345` and
  * `/api/v2/galleries/67890` share one budget. Paths are matched most-specific
- * first, so `/galleries/popular` is not swallowed by the `/galleries/` rule.
+ * first, so the exact listing route and the gallery-detail predicate stay
+ * separate.
  */
 internal object RateLimitRegistry {
 
@@ -48,16 +49,8 @@ internal object RateLimitRegistry {
     private val ANONYMOUS: List<Pair<(String) -> Boolean, RateLimitRule>> = listOf(
         // Tighter than everything else: the first screen hits it on cold start.
         match { it == "/api/v2/search" } to RateLimitRule(permits = 10, windowMillis = MINUTE),
-        // 8/min. No page parameter, so it is a single fixed-size payload.
-        match { it == "/api/v2/galleries/popular" } to RateLimitRule(permits = 8, windowMillis = MINUTE),
-        // Related lives on its own budget, separate from the gallery detail it
-        // is opened from.
-        match { it.endsWith("/related") } to RateLimitRule(permits = 12, windowMillis = MINUTE),
 
         match { it == "/api/v2/galleries" } to RateLimitRule(permits = 15, windowMillis = MINUTE),
-        match { it == "/api/v2/galleries/tagged" } to RateLimitRule(permits = 15, windowMillis = MINUTE),
-        match { it == "/api/v2/tags/ids" } to RateLimitRule(permits = 15, windowMillis = MINUTE),
-        match { it == "/api/v2/galleries/random" } to RateLimitRule(permits = 20, windowMillis = MINUTE),
         match { it.startsWith("/api/v2/galleries/") && it.count { c -> c == '/' } == 4 } to
             RateLimitRule(permits = 20, windowMillis = MINUTE),
         match { it == "/api/v2/tags/search" } to RateLimitRule(permits = 30, windowMillis = MINUTE),
@@ -67,9 +60,8 @@ internal object RateLimitRegistry {
         match { it == "/api/v2/auth/login" } to RateLimitRule(permits = 10, windowMillis = 15 * MINUTE),
         match { it == "/api/v2/auth/register" } to RateLimitRule(permits = 3, windowMillis = HOUR),
 
-        // Config/CDN are public and generous; cached anyway.
-        match { it == "/api/v2/config" || it == "/api/v2/cdn" } to
-            RateLimitRule(permits = 60, windowMillis = MINUTE),
+        // Config is public and generous; cached anyway.
+        match { it == "/api/v2/config" } to RateLimitRule(permits = 60, windowMillis = MINUTE),
     )
 
     /**
@@ -80,15 +72,10 @@ internal object RateLimitRegistry {
     private val AUTHENTICATED: List<Pair<(String) -> Boolean, RateLimitRule>> = listOf(
         match { it == "/api/v2/search" } to RateLimitRule(permits = 20, windowMillis = MINUTE),
         match { it == "/api/v2/galleries" } to RateLimitRule(permits = 30, windowMillis = MINUTE),
-        match { it == "/api/v2/galleries/tagged" } to RateLimitRule(permits = 30, windowMillis = MINUTE),
-        match { it.endsWith("/related") } to RateLimitRule(permits = 30, windowMillis = MINUTE),
-        match { it == "/api/v2/galleries/random" } to RateLimitRule(permits = 30, windowMillis = MINUTE),
         match { it.startsWith("/api/v2/galleries/") && it.count { c -> c == '/' } == 4 } to
             RateLimitRule(permits = 45, windowMillis = MINUTE),
         match { it == "/api/v2/user" } to RateLimitRule(permits = 45, windowMillis = MINUTE),
         match { it == "/api/v2/favorites" } to RateLimitRule(permits = 15, windowMillis = MINUTE),
-        match { it == "/api/v2/blacklist" } to RateLimitRule(permits = 15, windowMillis = MINUTE),
-        match { it == "/api/v2/blacklist/ids" } to RateLimitRule(permits = 45, windowMillis = MINUTE),
     )
 
     /** Applied to routes not in either table -- generous, so it never becomes the surprise. */

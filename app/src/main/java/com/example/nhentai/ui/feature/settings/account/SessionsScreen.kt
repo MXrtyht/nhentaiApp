@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -35,7 +36,6 @@ import com.example.nhentai.domain.model.AuthSession
 import com.example.nhentai.ui.common.trackUserActivity
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 /**
  * Devices currently signed in on the account.
@@ -284,8 +284,11 @@ private fun deviceLabel(userAgent: String?): String = when {
  */
 private val REVOKE_BUTTON_SIZE = 48.dp
 
+@Composable
 private fun formatEpoch(epochSeconds: Long): String {
-    val formatter = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
-    // The API reports seconds; Date expects milliseconds.
-    return formatter.format(Date(epochSeconds * 1000))
+    val locale = LocalConfiguration.current.locales[0]
+    return remember(epochSeconds, locale) {
+        // The API reports seconds; Date expects milliseconds.
+        SimpleDateFormat("d MMM yyyy", locale).format(Date(epochSeconds * 1000))
+    }
 }

@@ -305,40 +305,46 @@ class AuthRepositoryImpl @Inject constructor(
      * Exchanges the refresh token for a new pair.
      *
      * Serialised through [refreshMutex] and re-reads the stored tokens inside the
-     * lock, so a caller that was queued behind an already-completed refresh picks
-     * up the new values instead of spending the old refresh token again.
+     * lock. When [failedAccessToken] is supplied and the stored access token has
+     * already moved past it, another concurrent 401 already refreshed the session:
+     * return the current pair instead of spending the new refresh token again.
      *
      * Not exposed on the interface: callers react to a 401 by simply retrying, and
      * the interceptor drives this. Kept internal for that reason.
      */
-    internal suspend fun refreshTokens(): Result<AuthTokens> = refreshMutex.withLock {
-        val stored = tokenStore.current()
-            ?: return@withLock Result.failure(
-                ApiException.Unauthorized(401, "Not signed in"),
-            )
-
-        apiCall { api.refresh(RefreshRequestDto(stored.refreshToken)) }.fold(
-            onSuccess = { response ->
-                persist(response)
-                _authState.value = AuthState.SignedIn(response.user.toDomain())
-                Result.success(
-                    AuthTokens(response.accessToken, response.refreshToken),
+    internal suspend fun refreshTokens(failedAccessToken: String? = null): Result<AuthTokens> =
+        refreshMutex.withLock {
+            val stored = tokenStore.current()
+                ?: return@withLock Result.failure(
+                    ApiException.Unauthorized(401, "Not signed in"),
                 )
-            },
-            onFailure = { error ->
-                // The refresh token itself was rejected: the session is over and
-                // there is nothing to retry with.
-                //
-                // A network failure is not the same thing and must not clear the
-                // credential -- being offline would otherwise sign the user out.
-                if (error is ApiException.Unauthorized) {
-                    tokenStore.clear()
-                    expireSession()
-                }
-                Result.failure(error)
-            },
-        )
-    }
+
+            if (failedAccessToken != null && stored.accessToken != failedAccessToken) {
+                return@withLock Result.success(stored)
+            }
+
+            apiCall { api.refresh(RefreshRequestDto(stored.refreshToken)) }.fold(
+                onSuccess = { response ->
+                    persist(response)
+                    _authState.value = AuthState.SignedIn(response.user.toDomain())
+                    Result.success(
+                        AuthTokens(response.accessToken, response.refreshToken),
+                    )
+                },
+                onFailure = { error ->
+                    // The refresh token itself was rejected: the session is over and
+                    // there is nothing to retry with.
+                    //
+                    // A network failure is not the same thing and must not clear the
+                    // credential -- being offline would otherwise sign the user out.
+                    if (error is ApiException.Unauthorized) {
+                        tokenStore.clear()
+                        expireSession()
+                    }
+                    Result.failure(error)
+                },
+            )
+        }
 
     /**
      * Writes the tokens and the account they belong to.

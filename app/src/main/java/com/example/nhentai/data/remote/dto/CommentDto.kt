@@ -32,14 +32,6 @@ data class FavoriteResponseDto(
     @SerialName("num_favorites") val numFavorites: Int? = null,
 )
 
-/** `DownloadResponse` — short-lived download URL for a gallery archive. */
-@Serializable
-data class DownloadResponseDto(
-    val url: String,
-    /** Unix timestamp; the URL must be fetched before this moment. */
-    @SerialName("expires_at") val expiresAt: Long,
-)
-
 /** `ErrorResponse` — the standard error body (`{"error": "..."}`). */
 @Serializable
 data class ErrorResponseDto(

@@ -30,6 +30,7 @@
 # and the generic signatures the converter reads.
 -keep interface com.example.nhentai.data.remote.NhentaiApi { *; }
 -keep interface com.example.nhentai.data.remote.UpdateApi { *; }
+-keep interface com.example.nhentai.data.remote.SoutubotApi { *; }
 
 # ---------------------------------------------------------------------------
 # kotlinx.serialization DTOs

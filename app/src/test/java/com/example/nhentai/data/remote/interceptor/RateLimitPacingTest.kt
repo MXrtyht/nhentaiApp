@@ -63,15 +63,15 @@ class RateLimitPacingTest {
 
     @Test
     fun `calls within the budget are not delayed`() {
-        // Eight calls against an 8-per-minute budget: all pass untouched.
+        // Eight calls against the 10-per-minute search route: all pass untouched.
         repeat(8) { server.enqueue(MockResponse().setResponseCode(200)) }
         val client = client()
 
         val start = System.nanoTime()
-        repeat(8) { client.newCall(request("/api/v2/galleries/popular")).execute().close() }
+        repeat(8) { client.newCall(request("/api/v2/search")).execute().close() }
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
 
-        assertTrue("a full budget must not be throttled, took ${elapsedMs}ms", elapsedMs < 2_000)
+        assertTrue("calls under budget must not be throttled, took ${elapsedMs}ms", elapsedMs < 2_000)
         assertEquals(8, server.requestCount)
     }
 
@@ -80,7 +80,7 @@ class RateLimitPacingTest {
         server.enqueue(MockResponse().setResponseCode(200))
 
         val start = System.nanoTime()
-        client().newCall(request("/api/v2/galleries/popular")).execute().close()
+        client().newCall(request("/api/v2/search")).execute().close()
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
 
         assertTrue(
@@ -91,18 +91,17 @@ class RateLimitPacingTest {
 
     @Test
     fun `an exhausted one-minute budget is released rather than waited out`() {
-        // The ninth call against 8/min. The slot is most of a window away, which
-        // is past the ceiling, so the request goes out immediately and the server
-        // gets to answer. Asserting the elapsed time, because "did not block" is
-        // the whole of the behaviour.
-        repeat(10) { server.enqueue(MockResponse().setResponseCode(200)) }
+        // The eleventh call against the 10/min search route. The slot is most of
+        // a window away, which is past the ceiling, so the request goes out
+        // immediately and the server gets to answer.
+        repeat(12) { server.enqueue(MockResponse().setResponseCode(200)) }
         val throttles = mutableListOf<Long>()
         val client = client { _, waited -> synchronized(throttles) { throttles += waited } }
 
-        repeat(8) { client.newCall(request("/api/v2/galleries/popular")).execute().close() }
+        repeat(10) { client.newCall(request("/api/v2/search")).execute().close() }
 
         val start = System.nanoTime()
-        client.newCall(request("/api/v2/galleries/popular")).execute().close()
+        client.newCall(request("/api/v2/search")).execute().close()
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
 
         assertTrue(
@@ -114,7 +113,7 @@ class RateLimitPacingTest {
             0,
             synchronized(throttles) { throttles.size },
         )
-        assertEquals(9, server.requestCount)
+        assertEquals(11, server.requestCount)
     }
 
     @Test
@@ -143,9 +142,9 @@ class RateLimitPacingTest {
         val browsed = listOf(
             "/api/v2/search",
             "/api/v2/galleries",
-            "/api/v2/galleries/popular",
+            "/api/v2/galleries/123456",
             "/api/v2/favorites",
-            "/api/v2/tags/ids",
+            "/api/v2/tags/search",
         )
 
         browsed.forEach { path ->
@@ -163,9 +162,9 @@ class RateLimitPacingTest {
         // `normalize` strips the query string; MockWebServer's url() must produce
         // exactly the path the rule table expects, or these tests would be
         // exercising the default rule without saying so.
-        val path = RateLimitRegistry.normalize(server.url("/api/v2/galleries/popular").encodedPath)
+        val path = RateLimitRegistry.normalize(server.url("/api/v2/search").encodedPath)
 
-        assertEquals("/api/v2/galleries/popular", path)
-        assertEquals(8, RateLimitRegistry.ruleFor(path, authenticated = false).permits)
+        assertEquals("/api/v2/search", path)
+        assertEquals(10, RateLimitRegistry.ruleFor(path, authenticated = false).permits)
     }
 }

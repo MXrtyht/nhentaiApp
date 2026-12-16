@@ -84,10 +84,12 @@
     <string name="detail_cd_unfavorite">Remove from favorites</string>
     <string name="detail_cd_search_tags">Search these tags</string>
     <!-- Shown after a long press on the title -->
-    <string name="detail_title_copied">Title copied</string>
     <string name="detail_section_pages">Pages</string>
     <!-- %1$d is the preview cap; the gallery's own page count is above -->
-    <string name="detail_preview_limit">Only the first %1$d pages are previewed</string>
+    <plurals name="detail_preview_limit">
+        <item quantity="one">Only the first %1$d page is previewed</item>
+        <item quantity="other">Only the first %1$d pages are previewed</item>
+    </plurals>
     <string name="detail_meta_pages">Pages</string>
     <string name="detail_meta_favorites">Favorites</string>
     <string name="detail_meta_uploaded">Uploaded</string>
@@ -134,6 +136,20 @@
     <string name="search_special_title">Search title text</string>
     <string name="search_special_jtitle">Search Japanese title</string>
 
+    <!-- Reverse image search -->
+    <string name="home_image_search_cd">Search by image</string>
+    <string name="image_search_dialog_title">Search by image</string>
+    <string name="image_search_dialog_desc">Choose a local image to find matching nhentai galleries via soutubot.moe.</string>
+    <string name="image_search_pick_hint">Tap to select an image</string>
+    <string name="image_search_preview_cd">Selected image preview</string>
+    <string name="image_search_change_image">Change image</string>
+    <string name="image_search_dialog_confirm">Search</string>
+    <string name="image_search_results_title">Image search results</string>
+    <string name="image_search_no_results_title">No matching galleries</string>
+    <string name="image_search_no_results_desc">soutubot.moe did not find any nhentai galleries above the similarity threshold for this image.</string>
+    <string name="image_search_read_error_title">Unable to read image</string>
+    <string name="image_search_pick_another">Choose another image</string>
+
     <!-- Downloads -->
     <string name="downloads_empty_title">No downloads yet</string>
     <string name="downloads_empty_desc">Open a gallery and tap the download button to save it for offline reading.</string>
@@ -153,7 +169,10 @@
 
     <!-- Confirmation: delete one download -->
     <string name="dialog_delete_download_title">Delete download?</string>
-    <string name="dialog_delete_download_pages">%1$d pages</string>
+    <plurals name="dialog_delete_download_pages">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
     <string name="dialog_delete_download_bytes_freed"> · %1$s will be freed</string>
     <string name="dialog_delete_download_body">You will need to download it again to read it offline.</string>
 
@@ -279,8 +298,8 @@
     <string name="cache_constraint_unlimited_ceiling">Unlimited mode ceiling (6 GB)</string>
     <string name="cache_constraint_remaining_quota">Storage limit minus downloads</string>
     <string name="cache_constraint_minimum_floor">Minimum cache floor (128 MB)</string>
-    <string name="cache_constraint_device_total_space">Device storage capacity (3% of partition)</string>
-    <string name="cache_constraint_device_free_space">Low device free space (25% of available)</string>
+    <string name="cache_constraint_device_total_space" formatted="false">Device storage capacity (3% of partition)</string>
+    <string name="cache_constraint_device_free_space" formatted="false">Low device free space (25% of available)</string>
     <string name="storage_empty">Empty.</string>
     <string name="storage_progress_title">Reading progress</string>
     <string name="storage_progress_empty">No gallery has a remembered page.</string>

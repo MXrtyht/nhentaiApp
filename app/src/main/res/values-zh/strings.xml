@@ -83,10 +83,11 @@
     <string name="detail_cd_favorite">加入收藏</string>
     <string name="detail_cd_unfavorite">取消收藏</string>
     <string name="detail_cd_search_tags">搜索选中的标签</string>
-    <string name="detail_title_copied">已复制标题</string>
     <string name="detail_section_pages">页面</string>
     <!-- %1$d is the preview cap; the gallery's own page count is above -->
-    <string name="detail_preview_limit">仅预览前 %1$d 页</string>
+    <plurals name="detail_preview_limit">
+        <item quantity="other">仅预览前 %1$d 页</item>
+    </plurals>
     <string name="detail_meta_pages">页数</string>
     <string name="detail_meta_favorites">收藏</string>
     <string name="detail_meta_uploaded">上传时间</string>
@@ -132,6 +133,20 @@
     <string name="search_special_title">搜索标题</string>
     <string name="search_special_jtitle">搜索日文标题</string>
 
+    <!-- Reverse image search -->
+    <string name="home_image_search_cd">以图搜本</string>
+    <string name="image_search_dialog_title">以图搜本</string>
+    <string name="image_search_dialog_desc">选择一张本地图片，通过 soutubot.moe 搜索匹配的 nhentai 画廊。</string>
+    <string name="image_search_pick_hint">点击选择图片</string>
+    <string name="image_search_preview_cd">已选图片预览</string>
+    <string name="image_search_change_image">更换图片</string>
+    <string name="image_search_dialog_confirm">确认搜索</string>
+    <string name="image_search_results_title">以图搜本结果</string>
+    <string name="image_search_no_results_title">未找到匹配画廊</string>
+    <string name="image_search_no_results_desc">soutubot.moe 未检索到该图片高于相似度阈值的 nhentai 画廊。</string>
+    <string name="image_search_read_error_title">无法读取图片</string>
+    <string name="image_search_pick_another">换一张图片</string>
+
     <!-- Downloads -->
     <string name="downloads_empty_title">还没有下载</string>
     <string name="downloads_empty_desc">打开一个画廊并点击下载按钮，即可保存以供离线阅读。</string>
@@ -151,7 +166,9 @@
 
     <!-- Confirmation: delete one download -->
     <string name="dialog_delete_download_title">删除下载？</string>
-    <string name="dialog_delete_download_pages">%1$d 页</string>
+    <plurals name="dialog_delete_download_pages">
+        <item quantity="other">%1$d 页</item>
+    </plurals>
     <string name="dialog_delete_download_bytes_freed"> · 将释放 %1$s</string>
     <string name="dialog_delete_download_body">离线阅读前需要重新下载。</string>
 
@@ -274,8 +291,8 @@
     <string name="cache_constraint_unlimited_ceiling">不限制模式默认上限（6 GB）</string>
     <string name="cache_constraint_remaining_quota">存储上限扣除已下载内容</string>
     <string name="cache_constraint_minimum_floor">缓存保底下限（128 MB）</string>
-    <string name="cache_constraint_device_total_space">设备分区容量限制（总容量的 3%）</string>
-    <string name="cache_constraint_device_free_space">设备剩余空间不足（可用空间的 25%）</string>
+    <string name="cache_constraint_device_total_space" formatted="false">设备分区容量限制（总容量的 3%）</string>
+    <string name="cache_constraint_device_free_space" formatted="false">设备剩余空间不足（可用空间的 25%）</string>
     <string name="storage_empty">空。</string>
     <string name="storage_progress_title">阅读进度</string>
     <string name="storage_progress_empty">没有画廊记录过阅读位置。</string>

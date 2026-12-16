@@ -46,7 +46,7 @@ class TokenRefreshInterceptorTest {
 
     private fun client(
         hasUserToken: Boolean = true,
-        refresh: () -> String? = { null },
+        refresh: (String?) -> String? = { null },
     ): OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(
             TokenRefreshInterceptor(
@@ -64,7 +64,7 @@ class TokenRefreshInterceptorTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
         var refreshes = 0
 
-        client(refresh = { refreshes++; "new" }).newCall(request()).execute().use {
+        client(refresh = { _ -> refreshes++; "new" }).newCall(request()).execute().use {
             assertEquals(200, it.code)
         }
 
@@ -77,7 +77,7 @@ class TokenRefreshInterceptorTest {
         server.enqueue(MockResponse().setResponseCode(401))
         server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
 
-        client(refresh = { "fresh-token" }).newCall(request()).execute().use {
+        client(refresh = { _ -> "fresh-token" }).newCall(request()).execute().use {
             assertEquals(200, it.code)
         }
 
@@ -96,7 +96,7 @@ class TokenRefreshInterceptorTest {
         // token itself was rejected -- the ordinary way a session ends.
         server.enqueue(MockResponse().setResponseCode(401))
 
-        client(refresh = { null }).newCall(request()).execute().use {
+        client(refresh = { _ -> null }).newCall(request()).execute().use {
             assertEquals(401, it.code)
         }
 
@@ -112,7 +112,7 @@ class TokenRefreshInterceptorTest {
         server.enqueue(MockResponse().setResponseCode(401))
         var attempts = 0
 
-        client(refresh = {
+        client(refresh = { _ ->
             attempts++
             throw IOException("proxy went away mid-refresh")
         }).newCall(request()).execute().use {
@@ -132,7 +132,7 @@ class TokenRefreshInterceptorTest {
         server.enqueue(MockResponse().setResponseCode(401))
         val refreshCalls = AtomicInteger()
 
-        client(hasUserToken = false, refresh = { refreshCalls.incrementAndGet(); "x" })
+        client(hasUserToken = false, refresh = { _ -> refreshCalls.incrementAndGet(); "x" })
             .newCall(request()).execute().use {
                 assertEquals(401, it.code)
             }
@@ -142,12 +142,33 @@ class TokenRefreshInterceptorTest {
     }
 
     @Test
+    fun `a 401 passes the rejected access token to the refresh callback`() {
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+        var rejectedToken: String? = null
+
+        val request = Request.Builder()
+            .url(server.url("/api/v2/favorites"))
+            .header("Authorization", "User expired-token")
+            .build()
+
+        client(refresh = { failed ->
+            rejectedToken = failed
+            "fresh-token"
+        }).newCall(request).execute().use {
+            assertEquals(200, it.code)
+        }
+
+        assertEquals("expired-token", rejectedToken)
+    }
+
+    @Test
     fun `the refresh endpoint itself is never refreshed`() {
         // Refreshing a refresh is how an infinite chain starts.
         server.enqueue(MockResponse().setResponseCode(401))
         var refreshes = 0
 
-        client(refresh = { refreshes++; "x" })
+        client(refresh = { _ -> refreshes++; "x" })
             .newCall(request("/api/v2/auth/refresh")).execute().use {
                 assertEquals(401, it.code)
             }
@@ -162,7 +183,7 @@ class TokenRefreshInterceptorTest {
         server.enqueue(MockResponse().setResponseCode(401))
         var refreshes = 0
 
-        client(refresh = { refreshes++; "x" })
+        client(refresh = { _ -> refreshes++; "x" })
             .newCall(request("/api/v2/auth/login")).execute().use {
                 assertEquals(401, it.code)
             }
@@ -177,7 +198,7 @@ class TokenRefreshInterceptorTest {
         server.enqueue(MockResponse().setResponseCode(401))
         val refreshes = AtomicInteger()
 
-        client(refresh = { refreshes.incrementAndGet(); "still-bad" })
+        client(refresh = { _ -> refreshes.incrementAndGet(); "still-bad" })
             .newCall(request()).execute().use {
                 assertEquals(401, it.code)
             }
@@ -192,7 +213,7 @@ class TokenRefreshInterceptorTest {
         server.enqueue(MockResponse().setResponseCode(500))
         var refreshes = 0
 
-        client(refresh = { refreshes++; "x" }).newCall(request()).execute().use {
+        client(refresh = { _ -> refreshes++; "x" }).newCall(request()).execute().use {
             assertEquals(500, it.code)
         }
 
@@ -209,7 +230,7 @@ class TokenRefreshInterceptorTest {
             MockResponse().setResponseCode(401).setBody("""{"error":"token expired"}"""),
         )
 
-        client(refresh = { null }).newCall(request()).execute().use { response ->
+        client(refresh = { _ -> null }).newCall(request()).execute().use { response ->
             val body = response.body.string()
             assertNotNull(body)
             assertEquals("""{"error":"token expired"}""", body)
@@ -220,7 +241,7 @@ class TokenRefreshInterceptorTest {
     fun `no authorization header is added when the refresh returns null`() {
         server.enqueue(MockResponse().setResponseCode(401))
 
-        client(refresh = { null }).newCall(request()).execute().use { assertEquals(401, it.code) }
+        client(refresh = { _ -> null }).newCall(request()).execute().use { assertEquals(401, it.code) }
 
         val sent = server.takeRequest()
         assertNull(sent.getHeader("Authorization"))

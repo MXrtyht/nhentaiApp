@@ -100,28 +100,33 @@ class DetailViewModel @Inject constructor(
                 val saved = withContext(Dispatchers.IO) { downloadMetaStore.read(galleryId) }
 
                 if (saved != null) {
-                    // Resolved once here rather than in the composable: a folder
-                    // listing per recomposition would be a syscall per frame, and
-                    // the answer cannot change while this screen is on top.
-                    val (cover, pages) = withContext(Dispatchers.IO) {
-                        downloadPaths.coverFile(galleryId) to
-                            downloadPaths.existingPages(galleryId)
+                    // One directory listing feeds the cover, the preview strip and
+                    // the detail page list. Calling existingPages()/coverFile()
+                    // again for each of those multiplied the syscalls on FUSE
+                    // storage and made this path scan the same folder up to five
+                    // times per open.
+                    val pageFiles = withContext(Dispatchers.IO) {
+                        downloadPaths.existingPages(galleryId)
+                            .filterValues { file -> file.length() > 0 }
                     }
+                    val cover = pageFiles.minByOrNull { it.key }?.value
 
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            detail = saved.toDetail(),
+                            detail = saved.toDetail(pageFiles),
                             coverFile = cover,
                             // The preview strip draws from these, so opening a
                             // page from it works with the radio off.
-                            pageFiles = pages.filterValues { file -> file.length() > 0 },
+                            pageFiles = pageFiles,
+                            // Derived from the same listing; this avoids a second
+                            // meta read and directory scan through isDownloaded().
+                            isDownloaded = saved.pageCount > 0 && pageFiles.size >= saved.pageCount,
                             // Always empty offline; see the note on the field.
                             related = emptyList(),
                             error = null,
                         )
                     }
-                    refreshDownloadState()
                     observeReadingProgress()
                 } else {
                     // No metadata: the folder was removed while this screen was
@@ -157,10 +162,9 @@ class DetailViewModel @Inject constructor(
                 }
                 refreshDownloadState()
                 observeReadingProgress()
-                // A gallery opened by browsing still gets the local cover if it
-                // happens to be downloaded: the page on disk is the same artwork,
-                // is free to load, and does not depend on the CDN being up.
-                loadLocalCoverIfPresent()
+                // refreshDownloadState() loads the local cover when it detects a
+                // completed download; calling loadLocalCoverIfPresent() here too
+                // scanned the same folder twice.
             },
             onFailure = { throwable ->
                 _uiState.update {
@@ -190,11 +194,11 @@ class DetailViewModel @Inject constructor(
     /**
      * Points the cover at the first page on disk, when there is one.
      *
-     * Runs on every load, not only the offline one: the same gallery reached from
-     * browsing may also be downloaded, and the local file is both cheaper and more
-     * reliable than the CDN copy. `coverFile` already picks the lowest page number
-     * present, so an interrupted download still has a cover as soon as one page is
-     * down.
+     * Runs whenever a completed download is detected, not only on the offline path:
+     * the same gallery reached from browsing may also be downloaded, and the local
+     * file is both cheaper and more reliable than the CDN copy. `coverFile` already
+     * picks the lowest page number present, so an interrupted download still has a
+     * cover as soon as one page is down.
      */
     private fun loadLocalCoverIfPresent() {
         viewModelScope.launch {
@@ -419,10 +423,8 @@ class DetailViewModel @Inject constructor(
      * (cover dimensions, comment count, favourite flag) is left at its neutral
      * value, which the screen renders as "absent" rather than guessing.
      */
-    private fun DownloadMeta.toDetail(): GalleryDetail {
-        val pages = downloadPaths.existingPages(galleryId)
-            .filterValues { it.length() > 0 }
-            .toSortedMap()
+    private fun DownloadMeta.toDetail(pageFiles: Map<Int, java.io.File>): GalleryDetail {
+        val pages = pageFiles.toSortedMap()
             .map { (number, _) ->
                 GalleryPage(
                     number = number,

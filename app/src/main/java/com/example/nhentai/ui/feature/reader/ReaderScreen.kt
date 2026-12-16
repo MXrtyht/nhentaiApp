@@ -61,10 +61,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -486,20 +485,16 @@ private fun ReaderPageContent(
     onTap: () -> Unit,
 ) {
     val context = LocalContext.current
-    val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
-    val screenWidthDp = configuration.screenWidthDp
-    val screenHeightDp = configuration.screenHeightDp
-    // Bound both width (screen width) and height (2x screen height, capped at
+    val containerSize = LocalWindowInfo.current.containerSize
+    // Bound both width (window width) and height (2x window height, capped at
     // MAX_DECODE_HEIGHT_PX) so normal pages decode at full screen width while
     // ultra-tall webtoon strips do not blow past the 25% heap memory cache or
-    // hardware texture limits.
-    val (decodeWidthPx, maxDecodeHeightPx) = remember(density, screenWidthDp, screenHeightDp) {
-        val widthPx = with(density) { screenWidthDp.dp.roundToPx() }
-        val heightPx = with(density) {
-            (screenHeightDp * 2).dp.roundToPx()
-                .coerceIn(widthPx, MAX_DECODE_HEIGHT_PX)
-        }
+    // hardware texture limits. containerSize is already in pixels and tracks the
+    // real window, including multi-window and foldable resizes.
+    val (decodeWidthPx, maxDecodeHeightPx) = remember(containerSize) {
+        val widthPx = containerSize.width.coerceAtLeast(1)
+        val heightPx = (containerSize.height * 2)
+            .coerceIn(widthPx, maxOf(widthPx, MAX_DECODE_HEIGHT_PX))
         widthPx to heightPx
     }
 

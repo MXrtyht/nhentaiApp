@@ -1,7 +1,6 @@
 package com.example.nhentai.data.remote.interceptor
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,25 +29,8 @@ class RateLimitRegistryTest {
     }
 
     @Test
-    fun `popular is the tightest route`() {
-        val popular = RateLimitRegistry.ruleFor("/api/v2/galleries/popular", authenticated = false)
-        val listing = RateLimitRegistry.ruleFor("/api/v2/galleries", authenticated = false)
-        assertEquals(8, popular.permits)
-        assertEquals(15, listing.permits)
-        assertTrue(
-            "popular must be stricter than the general listing",
-            popular.permits < listing.permits,
-        )
-    }
-
-    @Test
-    fun `popular is not swallowed by the gallery detail rule`() {
-        // `/galleries/popular` has the same segment count as `/galleries/{id}`,
-        // so ordering in the table is what keeps them apart.
-        val popular = RateLimitRegistry.ruleFor("/api/v2/galleries/popular", authenticated = false)
+    fun `gallery detail uses its own budget`() {
         val detail = RateLimitRegistry.ruleFor("/api/v2/galleries/123456", authenticated = false)
-        assertNotEquals(popular.permits, detail.permits)
-        assertEquals(8, popular.permits)
         assertEquals(20, detail.permits)
     }
 
@@ -57,12 +39,6 @@ class RateLimitRegistryTest {
         val a = RateLimitRegistry.ruleFor("/api/v2/galleries/111", authenticated = false)
         val b = RateLimitRegistry.ruleFor("/api/v2/galleries/999999", authenticated = false)
         assertEquals(a.permits, b.permits)
-    }
-
-    @Test
-    fun `related has its own tighter budget`() {
-        val related = RateLimitRegistry.ruleFor("/api/v2/galleries/123/related", authenticated = false)
-        assertEquals(12, related.permits)
     }
 
     @Test

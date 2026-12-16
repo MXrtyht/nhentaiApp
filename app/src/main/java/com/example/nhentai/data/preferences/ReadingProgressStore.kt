@@ -52,10 +52,10 @@ data class ReadingProgress(
  * # Storage
  *
  * Preferences DataStore, one entry per gallery, keyed by id. A database table would
- * be the obvious alternative, but the only query ever made is "the progress for
- * *this* gallery" -- there is no list, no join, and no sorting by anything except
- * age, which is only needed for eviction. A key-value store answers that in one
- * read and adds no schema to migrate.
+ * be the obvious alternative, but the queries are small and bounded: one gallery,
+ * the whole retained map (at most [MAX_TRACKED_GALLERIES] entries) and its size.
+ * A key-value store answers them without a schema, and eviction only sorts those
+ * entries by age.
  *
  * # Eviction
  *
@@ -192,11 +192,9 @@ class ReadingProgressStore @Inject constructor(
      * suspending on that actor's ack, is the reason to expect it to commit -- that much
      * is reasoning rather than evidence.
      *
-     * So the sibling note in `HomeViewModel.applyFilter` is right to call its write
-     * fragile, and the mechanism it names is wrong: what loses that write is the
-     * transform running on `viewModelScope`, not the queue belonging to it. The window
-     * is real enough that a revision which cares should await the write or hand it to a
-     * scope that outlives the view model -- which is what this method does.
+     * The window is real: a write that must not be cancelled should be awaited or
+     * handed to a scope that outlives the view model -- which is what this method
+     * does.
      */
     fun recordInBackground(galleryId: Long, page: Int, pageCount: Int) {
         scope.launch { record(galleryId, page, pageCount) }

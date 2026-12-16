@@ -183,9 +183,10 @@ class SearchViewModel @Inject constructor(
         }
 
         // A malformed query is not sent: it would return nothing and the user
-        // would read that as "no matches" rather than "the term is wrong". Its
-        // previous results are also dropped, since they no longer describe what is
-        // in the field.
+        // would read that as "no matches" rather than "the term is wrong". The
+        // screen hides the previous results while `hasSyntaxError` is true; they
+        // stay in state so fixing the text without submitting does not flash an
+        // empty grid, and the next valid submit replaces them.
         if (!parsed.isValid) {
             loadJob?.cancel()
             _uiState.update { it.copy(isLoading = false, isPageLoading = false) }

@@ -72,6 +72,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -1117,7 +1118,11 @@ private fun PreviewSection(
         // invent a limitation that is not in effect.
         if (pages.size > PREVIEW_LIMIT) {
             Text(
-                text = stringResource(R.string.detail_preview_limit, PREVIEW_LIMIT),
+                text = pluralStringResource(
+                    R.plurals.detail_preview_limit,
+                    PREVIEW_LIMIT,
+                    PREVIEW_LIMIT,
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),

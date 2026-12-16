@@ -185,7 +185,7 @@ class NhentaiApiMockTest {
                 .setBody("""{"error":"Feature is currently disabled"}"""),
         )
 
-        val result = apiCall { api.getDownloadUrl(1L) }
+        val result = apiCall { api.getGallery(1L) }
 
         val error = result.exceptionOrNull()
         assertTrue("expected Unauthorized, got $error", error is ApiException.Unauthorized)
@@ -243,18 +243,6 @@ class NhentaiApiMockTest {
         val result = apiCall { api.getGallery(42L) }
 
         assertTrue(result.exceptionOrNull() is ApiException.NotFound)
-    }
-
-    @Test
-    fun `getTagsByIds joins ids with commas`() = runTest {
-        server.enqueue(jsonResponse(TAG_LIST_BODY))
-
-        val tags = api.getTagsByIds("1,2,3")
-
-        // Retrofit percent-encodes the commas; the server accepts both forms.
-        assertEquals("/api/v2/tags/ids?ids=1%2C2%2C3", server.takeRequest().path)
-        assertEquals(2, tags.size)
-        assertEquals("language", tags.first().type)
     }
 
     private fun jsonResponse(body: String): MockResponse = MockResponse()

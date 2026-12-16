@@ -14,9 +14,9 @@ import okhttp3.Response
  * The app used to also carry an API key compiled into `BuildConfig`. That has been
  * removed: a key shipped inside the APK is readable by anyone who unzips it, and
  * it would spend *its owner's* rate-limit budget on a stranger's traffic. Since
- * every authenticated feature (favourites, blacklist, sessions, downloads) already
- * goes through a signed-in user's own token, the key added nothing except that
- * exposure.
+ * every authenticated feature the app has today (favourites, sessions and API-key
+ * management) already goes through a signed-in user's own token, the key added
+ * nothing except that exposure.
  *
  * So a request is authenticated exactly when the user has signed in. Everything
  * else is anonymous, which the API supports for browsing.

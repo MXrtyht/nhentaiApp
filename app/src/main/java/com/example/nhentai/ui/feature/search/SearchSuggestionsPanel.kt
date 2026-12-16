@@ -76,8 +76,8 @@ fun SearchSuggestionsPanel(
      * box, the error line and the buttons. A smaller number than the request's
      * `limit` simply means the tail is not drawn.
      */
-    maxRows: Int = MAX_ROWS,
     modifier: Modifier = Modifier,
+    maxRows: Int = MAX_ROWS,
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth(),

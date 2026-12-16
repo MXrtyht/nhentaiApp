@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.FilterAlt
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,6 +56,7 @@ import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.component.GalleryGridDefaults
+import com.example.nhentai.ui.component.ImageSearchDialog
 import com.example.nhentai.ui.component.gallerySkeletonItems
 import com.example.nhentai.ui.component.PageBar
 import com.example.nhentai.ui.component.PageBarDefaults
@@ -94,6 +97,7 @@ fun HomeRoute(
      */
     onSearch: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onImageSearch: (String) -> Unit = {},
     chrome: ChromeVisibility = rememberChromeVisibility(),
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
@@ -113,6 +117,7 @@ fun HomeRoute(
     // with no meaning beyond the screen -- a rotation closing it is better than
     // restoring a dialog over a feed that has since been reloaded.
     var showSearchDialog by rememberSaveable { mutableStateOf(false) }
+    var showImageSearchDialog by rememberSaveable { mutableStateOf(false) }
 
     // Survives leaving the composition.
     //
@@ -158,7 +163,7 @@ fun HomeRoute(
     // Seeded with the page the state starts at, not a sentinel: a sentinel made the
     // first pass differ from it, so opening the screen reset an already-top list and
     // held the scroll lock for two frames doing it.
-    var resetForPage by rememberSaveable { mutableStateOf(uiState.currentPage) }
+    var resetForPage by rememberSaveable { mutableIntStateOf(uiState.currentPage) }
 
     LaunchedEffect(uiState.currentPage) {
         if (resetForPage == uiState.currentPage) return@LaunchedEffect
@@ -210,6 +215,7 @@ fun HomeRoute(
         HomeContent(
             uiState = uiState,
             onSearchClick = { showSearchDialog = true },
+            onImageSearchClick = { showImageSearchDialog = true },
             onGalleryClick = onGalleryClick,
             onRefresh = viewModel::refresh,
             onRetry = {
@@ -256,6 +262,16 @@ fun HomeRoute(
                 onDismiss = { showSearchDialog = false },
             )
         }
+
+        if (showImageSearchDialog) {
+            ImageSearchDialog(
+                onConfirm = { uri ->
+                    showImageSearchDialog = false
+                    onImageSearch(uri.toString())
+                },
+                onDismiss = { showImageSearchDialog = false },
+            )
+        }
     }
 }
 
@@ -264,6 +280,8 @@ private fun HomeContent(
     uiState: HomeUiState,
     /** Opens the search dialog. */
     onSearchClick: () -> Unit,
+    /** Opens the reverse image search dialog. */
+    onImageSearchClick: () -> Unit,
     onGalleryClick: (galleryId: Long, bounds: Rect, cover: Any, gallery: Gallery) -> Unit,
     /** Pull-to-refresh: re-fetches the page the feed is showing. */
     onRefresh: () -> Unit,
@@ -473,23 +491,26 @@ private fun HomeContent(
     }
     }
 
-            // Top chrome: the search and filter entry points.
+            // Top chrome: image search on the left, filter and search on the right.
             //
-            // Two round buttons in the top-right corner rather than a full-width
-            // pill across the top. They stay pinned above the grid -- these are the
-            // ways into search and filtering from the whole feed, and a control that
-            // has to be scrolled back for would be worse than the space it costs --
-            // but they occupy a corner instead of a band, so the artwork reaches the
-            // top of the screen on the left.
+            // The image-search button's left edge lines up with the first column of
+            // cards below; the filter and search buttons keep the top-right corner.
+            // All three stay pinned above the grid and slide with [chromeFraction].
             //
-            // The funnel sits outermost because it changes what the feed *is*,
-            // where search pushes a screen that replaces it; putting the destructive
-            // one nearest the edge keeps the two from being confused.
-            //
-            // `end = GRID_SPACING` is what lines the buttons up with the cards.
-            // The grid keeps a 12dp margin on both sides, and without the same
-            // margin here the buttons sat flush against the screen edge -- visibly
-            // further right than every card below them.
+            // `start`/`end = GRID_SPACING` is what lines the buttons up with the
+            // cards: the grid keeps a 12dp margin on both sides.
+            RoundActionButton(
+                icon = Icons.Outlined.ImageSearch,
+                contentDescription = stringResource(R.string.home_image_search_cd),
+                onClick = onImageSearchClick,
+                visibility = chromeFraction,
+                topOffset = topOffset,
+                onHeightChanged = { pillHeight = it },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = GRID_SPACING),
+            )
+
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -503,7 +524,6 @@ private fun HomeContent(
                     onClick = onFilterClick,
                     visibility = chromeFraction,
                     topOffset = topOffset,
-                    onHeightChanged = { pillHeight = it },
                     // A dot rather than a count: what matters at a glance is that
                     // the feed is narrowed at all, and a number would invite the
                     // question of what it counts.

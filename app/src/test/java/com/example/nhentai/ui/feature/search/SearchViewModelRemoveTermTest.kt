@@ -4,7 +4,6 @@ import androidx.lifecycle.SavedStateHandle
 import com.example.nhentai.data.preferences.FeedFilterPreferences
 import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.data.preferences.ReaderSettings
-import com.example.nhentai.data.remote.DownloadFormat
 import com.example.nhentai.domain.model.FeedFilter
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.domain.model.GalleryDetail
@@ -85,24 +84,7 @@ class SearchViewModelRemoveTermTest {
             perPage: Int,
         ): Result<Paged<Gallery>> = notStubbed()
 
-        override suspend fun getPopularGalleries(): Result<List<Gallery>> = notStubbed()
-
-        override suspend fun getGalleriesByTag(
-            tagId: Long,
-            page: Int,
-            sort: GallerySortOrder,
-            perPage: Int,
-        ): Result<Paged<Gallery>> = notStubbed()
-
         override suspend fun getGalleryDetail(galleryId: Long): Result<GalleryDetail> = notStubbed()
-        override suspend fun getRelatedGalleries(galleryId: Long): Result<List<Gallery>> = notStubbed()
-        override suspend fun getRandomGalleryId(): Result<String> = notStubbed()
-        override suspend fun resolveTags(tagIds: Collection<Long>): Result<Map<Long, Tag>> = notStubbed()
-        override suspend fun getTagsByType(
-            kind: TagKind,
-            page: Int,
-            perPage: Int,
-        ): Result<Paged<Tag>> = notStubbed()
 
         override suspend fun suggestTags(
             query: String,
@@ -116,11 +98,6 @@ class SearchViewModelRemoveTermTest {
         override suspend fun isFavorited(galleryId: Long): Result<Boolean> = notStubbed()
         override suspend fun setFavorite(galleryId: Long, favorite: Boolean): Result<Boolean> =
             notStubbed()
-
-        override suspend fun getDownloadUrl(
-            galleryId: Long,
-            format: DownloadFormat,
-        ): Result<String> = notStubbed()
     }
 
     private fun createViewModel(

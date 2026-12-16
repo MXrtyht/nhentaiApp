@@ -18,6 +18,7 @@ import com.example.nhentai.domain.repository.GalleryRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -389,82 +390,89 @@ class MangaDownloadWorker @AssistedInject constructor(
         val completed = AtomicInteger(initialPresentPages)
         val downloadedBytes = AtomicLong(initialPageBytes)
 
+        val queue = Channel<GalleryPage>(capacity = Channel.UNLIMITED)
+        pages.forEach { queue.trySend(it) }
+        queue.close()
+
         try {
             coroutineScope {
-                pages.forEach { page ->
+                // A fixed worker pool instead of one coroutine per page: a 700-page
+                // gallery used to create 700 suspended coroutines before the first
+                // page was requested. The process-wide permits still bound actual
+                // page downloads to MAX_CONCURRENT_PAGES across every worker.
+                val workerCount = minOf(MAX_CONCURRENT_PAGES, pages.size)
+                repeat(workerCount) {
                     launch {
-                        // Checked before taking a slot as well as after, because the
-                        // wait for one can be long on a busy run: without this, a
-                        // cancelled download would still start every page that was
-                        // queued behind the semaphore.
-                        if (isStopped) throw Cancelled()
-
-                        permits.withPermit {
+                        for (page in queue) {
                             if (isStopped) throw Cancelled()
 
-                            // Rate first, then request: the wait is what keeps the
-                            // pattern below the CDN's tolerance, and holding a slot
-                            // while waiting would waste the concurrency budget.
+                            // Rate first, then acquire a concurrency slot: waiting
+                            // for the token bucket while holding a permit would
+                            // waste one of the two process-wide download slots.
                             rate.acquire()
-
-                            // And again after the rate limiter, which is the last
-                            // point a page can be dropped before a request is made.
                             if (isStopped) throw Cancelled()
 
-                            val writtenBytes = fetchWithRetry(galleryId, page)
-                            if (writtenBytes < 0L) {
-                                failed += page.number
-                                val streak = consecutiveFailures.incrementAndGet()
-                                Log.d(
-                                    TAG,
-                                    "page ${page.number} failed ($streak in a row)",
-                                )
-                                if (streak >= UNREACHABLE_THRESHOLD) {
-                                    Log.w(
+                            permits.withPermit {
+                                // Checked again after taking the semaphore: the
+                                // wait can be long on a busy run, and a cancelled
+                                // download must not still issue the request.
+                                if (isStopped) throw Cancelled()
+
+                                val writtenBytes = fetchWithRetry(galleryId, page)
+                                if (writtenBytes < 0L) {
+                                    failed += page.number
+                                    val streak = consecutiveFailures.incrementAndGet()
+                                    Log.d(
                                         TAG,
-                                        "$streak consecutive failures — server looks " +
-                                            "unreachable, abandoning the remaining pages",
+                                        "page ${page.number} failed ($streak in a row)",
                                     )
-                                    throw ServerUnreachable()
-                                }
-                            } else if (writtenBytes > 0L) {
-                                // Anything that worked proves the route is alive.
-                                consecutiveFailures.set(0)
-                                downloadedBytes.addAndGet(writtenBytes)
+                                    if (streak >= UNREACHABLE_THRESHOLD) {
+                                        Log.w(
+                                            TAG,
+                                            "$streak consecutive failures — server looks " +
+                                                "unreachable, abandoning the remaining pages",
+                                        )
+                                        throw ServerUnreachable()
+                                    }
+                                } else if (writtenBytes > 0L) {
+                                    // Anything that worked proves the route is alive.
+                                    consecutiveFailures.set(0)
+                                    downloadedBytes.addAndGet(writtenBytes)
 
-                                // Publish the running count for the downloads
-                                // screen. Two coroutines can finish at once (the
-                                // semaphore allows it), so the increment is atomic
-                                // and the value read back is whatever the last one
-                                // left -- monotonic, never a step backwards.
-                                val done = completed.incrementAndGet()
+                                    // Publish the running count for the downloads
+                                    // screen. Two coroutines can finish at once (the
+                                    // semaphore allows it), so the increment is atomic
+                                    // and the value read back is whatever the last one
+                                    // left -- monotonic, never a step backwards.
+                                    val done = completed.incrementAndGet()
 
-                                // Rate-limited, not per page.
-                                //
-                                // `setProgress` writes to WorkManager's own
-                                // database, and the downloads screen only polls
-                                // it every 500ms -- so a write per page is both
-                                // more I/O than the reader can use and a burst on
-                                // the DB while a gallery is arriving at two
-                                // hundred pages a minute. Two pages finishing
-                                // inside one window collapse into one write, which
-                                // is exactly the resolution the ring is drawn at.
-                                //
-                                // The last page still gets through: the window is
-                                // measured from the previous write, so the count
-                                // never lags more than one window behind, and the
-                                // completion path publishes the final figure
-                                // regardless.
-                                if (events.hasActiveObservers && shouldPublishProgress()) {
-                                    setProgress(
-                                        progressData(
-                                            galleryId = galleryId,
-                                            pageCount = totalPages,
-                                            downloadedPages = done,
-                                            title = title,
-                                            thumbnailUrl = thumbnailUrl,
-                                        ),
-                                    )
+                                    // Rate-limited, not per page.
+                                    //
+                                    // `setProgress` writes to WorkManager's own
+                                    // database, and the downloads screen only polls
+                                    // it every 500ms -- so a write per page is both
+                                    // more I/O than the reader can use and a burst on
+                                    // the DB while a gallery is arriving at two
+                                    // hundred pages a minute. Two pages finishing
+                                    // inside one window collapse into one write, which
+                                    // is exactly the resolution the ring is drawn at.
+                                    //
+                                    // The last page still gets through: the window is
+                                    // measured from the previous write, so the count
+                                    // never lags more than one window behind, and the
+                                    // completion path publishes the final figure
+                                    // regardless.
+                                    if (events.hasActiveObservers && shouldPublishProgress()) {
+                                        setProgress(
+                                            progressData(
+                                                galleryId = galleryId,
+                                                pageCount = totalPages,
+                                                downloadedPages = done,
+                                                title = title,
+                                                thumbnailUrl = thumbnailUrl,
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                         }

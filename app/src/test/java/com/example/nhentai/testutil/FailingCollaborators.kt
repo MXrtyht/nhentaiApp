@@ -1,7 +1,6 @@
 package com.example.nhentai.testutil
 
 import com.example.nhentai.data.remote.ApiException
-import com.example.nhentai.data.remote.DownloadFormat
 import com.example.nhentai.domain.model.DownloadProgress
 import com.example.nhentai.domain.model.DownloadedGallery
 import com.example.nhentai.domain.model.Gallery
@@ -42,39 +41,14 @@ class FailingGalleryRepository : GalleryRepository {
         perPage: Int,
     ): Result<Paged<Gallery>> = Result.failure(offline("getLatestGalleries"))
 
-    override suspend fun getPopularGalleries(): Result<List<Gallery>> =
-        Result.failure(offline("getPopularGalleries"))
-
-    override suspend fun getGalleriesByTag(
-        tagId: Long,
-        page: Int,
-        sort: GallerySortOrder,
-        perPage: Int,
-    ): Result<Paged<Gallery>> = Result.failure(offline("getGalleriesByTag"))
-
     override suspend fun getGalleryDetail(galleryId: Long): Result<GalleryDetail> =
         Result.failure(offline("getGalleryDetail"))
-
-    override suspend fun getRelatedGalleries(galleryId: Long): Result<List<Gallery>> =
-        Result.failure(offline("getRelatedGalleries"))
 
     override suspend fun search(
         query: String,
         sort: GallerySortOrder,
         page: Int,
     ): Result<Paged<Gallery>> = Result.failure(offline("search"))
-
-    override suspend fun getRandomGalleryId(): Result<String> =
-        Result.failure(offline("getRandomGalleryId"))
-
-    override suspend fun resolveTags(tagIds: Collection<Long>): Result<Map<Long, Tag>> =
-        Result.failure(offline("resolveTags"))
-
-    override suspend fun getTagsByType(
-        kind: TagKind,
-        page: Int,
-        perPage: Int,
-    ): Result<Paged<Tag>> = Result.failure(offline("getTagsByType"))
 
     override suspend fun suggestTags(
         query: String,
@@ -90,11 +64,6 @@ class FailingGalleryRepository : GalleryRepository {
 
     override suspend fun setFavorite(galleryId: Long, favorite: Boolean): Result<Boolean> =
         Result.failure(offline("setFavorite"))
-
-    override suspend fun getDownloadUrl(
-        galleryId: Long,
-        format: DownloadFormat,
-    ): Result<String> = Result.failure(offline("getDownloadUrl"))
 }
 
 /** Reports nothing downloaded, and refuses to queue anything. */

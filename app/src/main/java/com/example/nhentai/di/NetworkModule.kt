@@ -4,10 +4,12 @@ import android.util.Log
 import com.example.nhentai.BuildConfig
 import com.example.nhentai.data.local.TokenProvider
 import com.example.nhentai.data.remote.NhentaiApi
+import com.example.nhentai.data.remote.SoutubotApi
 import com.example.nhentai.data.remote.UpdateApi
 import com.example.nhentai.data.remote.interceptor.AuthInterceptor
 import com.example.nhentai.data.remote.interceptor.RateLimitInterceptor
 import com.example.nhentai.data.remote.interceptor.RetryBackoffInterceptor
+import com.example.nhentai.data.remote.interceptor.SoutubotHeadersInterceptor
 import com.example.nhentai.data.remote.interceptor.TokenRefreshInterceptor
 import com.example.nhentai.data.repository.AuthRepositoryImpl
 import dagger.Lazy
@@ -160,12 +162,15 @@ object NetworkModule {
             .addInterceptor(
                 TokenRefreshInterceptor(
                     hasUserToken = { tokenProvider.hasToken() },
-                    refresh = {
+                    refresh = { failedAccessToken ->
                         // Blocking deliberately: interceptors run off the main
                         // thread and the request cannot proceed until the new
                         // token exists.
                         runBlocking {
-                            authRepository.get().refreshTokens().getOrNull()?.accessToken
+                            authRepository.get()
+                                .refreshTokens(failedAccessToken)
+                                .getOrNull()
+                                ?.accessToken
                         }
                     },
                 ),
@@ -231,4 +236,34 @@ object NetworkModule {
     @Singleton
     @Named("updateManifestUrl")
     fun provideUpdateManifestUrl(): String = UpdateApi.LATEST_MANIFEST_URL
+
+    /**
+     * Retrofit for soutubot.moe reverse image search.
+     *
+     * Derived from `@Named("baseHttp")` so it shares the connection pool and
+     * proxy settings, but uses its own browser-style header interceptor instead of
+     * nhentai's `User-Agent`, auth headers or [RateLimitInterceptor].
+     */
+    @Provides
+    @Singleton
+    @Named("soutubotRetrofit")
+    fun provideSoutubotRetrofit(
+        @Named("baseHttp") client: OkHttpClient,
+        json: Json,
+    ): Retrofit = Retrofit.Builder()
+        .baseUrl(SoutubotApi.BASE_URL)
+        .client(
+            client.newBuilder()
+                .addInterceptor(SoutubotHeadersInterceptor)
+                .addInterceptor(retryBackoffInterceptor)
+                .addInterceptor(createLoggingInterceptor())
+                .build(),
+        )
+        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+        .build()
+
+    @Provides
+    @Singleton
+    fun provideSoutubotApi(@Named("soutubotRetrofit") retrofit: Retrofit): SoutubotApi =
+        retrofit.create(SoutubotApi::class.java)
 }

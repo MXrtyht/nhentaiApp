@@ -82,6 +82,34 @@ sealed interface Destination {
         }
     }
 
+    /**
+     * Reverse image search results backed by soutubot.moe.
+     *
+     * The selected content URI is encoded as base64url so slashes, colons and
+     * query parameters inside `content://...` never collide with route segments.
+     */
+    data object ImageSearch : Destination {
+        const val ARG_IMAGE_URI = "image_uri"
+        override val route: String = "image-search/{$ARG_IMAGE_URI}"
+
+        fun createRoute(imageUri: String): String {
+            val encoded = java.util.Base64.getUrlEncoder()
+                .withoutPadding()
+                .encodeToString(imageUri.toByteArray(Charsets.UTF_8))
+            return "image-search/$encoded"
+        }
+
+        fun decode(raw: String?): String {
+            if (raw.isNullOrBlank()) return ""
+            return runCatching {
+                String(
+                    java.util.Base64.getUrlDecoder().decode(raw),
+                    Charsets.UTF_8,
+                )
+            }.getOrDefault("")
+        }
+    }
+
     data object Favorites : Destination {
         override val route: String = "favorites"
     }

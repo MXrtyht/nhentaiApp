@@ -1,7 +1,6 @@
 package com.example.nhentai.data.repository
 
 import com.example.nhentai.data.mapper.toDomain
-import com.example.nhentai.data.remote.DownloadFormat
 import com.example.nhentai.data.remote.NhentaiApi
 import com.example.nhentai.data.remote.apiCall
 import com.example.nhentai.data.remote.dto.AutocompleteRequestDto
@@ -12,9 +11,6 @@ import com.example.nhentai.domain.model.Tag
 import com.example.nhentai.domain.model.TagKind
 import com.example.nhentai.domain.repository.GalleryRepository
 import com.example.nhentai.domain.repository.GallerySortOrder
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,7 +19,6 @@ import javax.inject.Singleton
  *
  * Responsibilities beyond plain forwarding:
  * - resolves every image URL through [ImageUrlBuilderProvider] (which tracks `/config`)
- * - chunks `GET /tags/ids` to the 100-id server limit
  * - keeps favourites consistent by always returning the server's new state
  */
 @Singleton
@@ -53,24 +48,6 @@ class GalleryRepositoryImpl @Inject constructor(
     ): Result<Paged<Gallery>> =
         apiCall { api.getAllGalleries(page = page, perPage = perPage) }
             .map { it.toDomain(page) { dto -> dto.toDomain(images()) } }
-
-    override suspend fun getPopularGalleries(): Result<List<Gallery>> =
-        apiCall { api.getPopularGalleries() }
-            .map { list -> list.map { it.toDomain(images()) } }
-
-    override suspend fun getGalleriesByTag(
-        tagId: Long,
-        page: Int,
-        sort: GallerySortOrder,
-        perPage: Int,
-    ): Result<Paged<Gallery>> = apiCall {
-        api.getGalleriesByTag(
-            tagId = tagId,
-            sort = sort.apiValue,
-            page = page,
-            perPage = perPage,
-        )
-    }.map { it.toDomain(page) { dto -> dto.toDomain(images()) } }
 
     /**
      * Short-lived detail cache.
@@ -116,10 +93,6 @@ class GalleryRepositoryImpl @Inject constructor(
         synchronized(detailCache) { detailCache.remove(galleryId) }
     }
 
-    override suspend fun getRelatedGalleries(galleryId: Long): Result<List<Gallery>> =
-        apiCall { api.getRelatedGalleries(galleryId) }
-            .map { list -> list.map { it.toDomain(images()) } }
-
     override suspend fun search(
         query: String,
         sort: GallerySortOrder,
@@ -127,38 +100,6 @@ class GalleryRepositoryImpl @Inject constructor(
     ): Result<Paged<Gallery>> = apiCall {
         api.search(query = query, sort = sort.apiValue, page = page)
     }.map { it.toDomain(page) { dto -> dto.toDomain(images()) } }
-
-    override suspend fun getRandomGalleryId(): Result<String> =
-        apiCall { api.getRandomGallery() }
-            .mapCatching { payload ->
-                payload["id"] ?: payload["gallery_id"] ?: payload.values.first()
-            }
-
-    // region tags
-
-    override suspend fun resolveTags(tagIds: Collection<Long>): Result<Map<Long, Tag>> {
-        if (tagIds.isEmpty()) return Result.success(emptyMap())
-        val unique = tagIds.distinct()
-
-        return apiCall {
-            // A gallery can carry far more than 100 tags, and the server rejects
-            // anything above MAX_TAG_IDS_PER_REQUEST, so fan out in chunks.
-            val chunks = unique.chunked(NhentaiApi.MAX_TAG_IDS_PER_REQUEST)
-            coroutineScope {
-                chunks
-                    .map { chunk -> async { api.getTagsByIds(chunk.joinToString(",")) } }
-                    .awaitAll()
-            }.flatten()
-        }.map { dtos -> dtos.associate { it.id to it.toDomain() } }
-    }
-
-    override suspend fun getTagsByType(
-        kind: TagKind,
-        page: Int,
-        perPage: Int,
-    ): Result<Paged<Tag>> = apiCall {
-        api.getTagsByType(tagType = kind.apiValue, page = page, perPage = perPage)
-    }.map { it.toDomain(page) { dto -> dto.toDomain() } }
 
     override suspend fun suggestTags(
         query: String,
@@ -194,15 +135,6 @@ class GalleryRepositoryImpl @Inject constructor(
             // The cached detail still carries the old `isFavorited`; drop it so the
             // next read reflects what just happened.
             .also { invalidateDetail(galleryId) }
-
-    // endregion
-
-    override suspend fun getDownloadUrl(
-        galleryId: Long,
-        format: DownloadFormat,
-    ): Result<String> = apiCall {
-        api.getDownloadUrl(galleryId = galleryId, format = format.value)
-    }.map { it.url }
 
     private companion object {
         /** Covers detail → reader navigation without letting a stale flag linger. */

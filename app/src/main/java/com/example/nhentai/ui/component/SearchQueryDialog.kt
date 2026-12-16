@@ -10,6 +10,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -77,7 +78,7 @@ fun SearchQueryDialog(
 
     // The caret starts at the end of the seeded text, so the panel has something to
     // resolve against before the first tap.
-    var caret by remember(initial) { mutableStateOf(initial.length) }
+    var caret by remember(initial) { mutableIntStateOf(initial.length) }
 
     // Resolved on every caret move and every edit. A fragment that yields nothing --
     // an empty box, `pages:1`, a one-letter prefix -- clears the panel through the

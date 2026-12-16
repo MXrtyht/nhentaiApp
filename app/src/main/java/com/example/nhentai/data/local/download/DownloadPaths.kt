@@ -91,9 +91,6 @@ class DownloadPaths @Inject constructor(
             .toMap()
     }
 
-    /** True when this gallery has pages on disk. */
-    fun hasPages(galleryId: Long): Boolean = existingPages(galleryId).isNotEmpty()
-
     /**
      * The first page on disk, used as the gallery's cover.
      *

@@ -11,8 +11,6 @@ import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.domain.repository.GalleryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -24,10 +22,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 
 /**
@@ -165,13 +162,21 @@ class ReaderViewModel @Inject constructor(
      */
     private suspend fun loadFromDisk(onDisk: Map<Int, File>) {
         val pages = withContext(Dispatchers.IO) {
-            val semaphore = Semaphore(HEADER_DECODE_CONCURRENCY)
+            val entries = onDisk.toSortedMap().entries.toList()
+            val result = arrayOfNulls<ReaderPage>(entries.size)
+            val nextIndex = AtomicInteger(0)
             coroutineScope {
-                onDisk.toSortedMap().map { (number, file) ->
-                    async {
-                        semaphore.withPermit {
+                // Fixed workers instead of one async per page: a 700-page offline
+                // gallery previously created 700 coroutine children just to keep
+                // eight header reads in flight.
+                repeat(minOf(HEADER_DECODE_CONCURRENCY, entries.size)) {
+                    launch {
+                        while (true) {
+                            val index = nextIndex.getAndIncrement()
+                            if (index >= entries.size) break
+                            val (number, file) = entries[index]
                             val (width, height) = decodeImageBounds(file)
-                            ReaderPage(
+                            result[index] = ReaderPage(
                                 number = number,
                                 source = file,
                                 width = width,
@@ -179,8 +184,9 @@ class ReaderViewModel @Inject constructor(
                             )
                         }
                     }
-                }.awaitAll()
+                }
             }
+            result.filterNotNull()
         }
 
         _uiState.update {
@@ -286,8 +292,6 @@ class ReaderViewModel @Inject constructor(
      * `viewModelScope` is cancelled -- launching there would drop it.
      */
     override fun onCleared() {
-        super.onCleared()
-
         val state = _uiState.value
         if (state.pages.isEmpty()) return
 

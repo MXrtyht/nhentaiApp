@@ -121,7 +121,11 @@ class StorageQuota @Inject constructor(
             )
             clearImageCache()
 
-            val after = measure()
+            // Clearing Coil's caches cannot change the download tree. Re-measuring
+            // it here walked every gallery twice on each quota check (at startup
+            // and on every download request); reuse the download total and refresh
+            // only the O(1) cache journal size.
+            val after = before.copy(imageCacheBytes = imageCacheBytes())
             if (after.totalBytes <= limit.bytes) {
                 return@withContext QuotaCheck.FreedCache(before, after, limit)
             }

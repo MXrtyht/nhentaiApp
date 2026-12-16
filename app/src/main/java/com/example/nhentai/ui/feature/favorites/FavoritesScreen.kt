@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -121,7 +122,7 @@ fun FavoritesRoute(
     // Guarded so returning from a gallery does not undo the restored scroll
     // position, and seeded with the starting page so opening the screen is a no-op
     // rather than a reset of a list that is already at the top.
-    var resetForPage by rememberSaveable { mutableStateOf(uiState.currentPage) }
+    var resetForPage by rememberSaveable { mutableIntStateOf(uiState.currentPage) }
 
     LaunchedEffect(uiState.currentPage) {
         if (resetForPage == uiState.currentPage) return@LaunchedEffect
@@ -246,10 +247,10 @@ private fun FavoritesContent(
     onClearSearch: () -> Unit,
     /** Drops one term from the running query and re-runs the list. */
     onRemoveTerm: (SearchToken) -> Unit,
+    modifier: Modifier = Modifier,
     /** 1f = shown, 0f = scrolled away. Shared with the bottom bar. */
     chromeFraction: () -> Float = { 1f },
     nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {},
-    modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     var pagerHeight by remember { mutableStateOf(PageBarDefaults.EstimatedHeight) }

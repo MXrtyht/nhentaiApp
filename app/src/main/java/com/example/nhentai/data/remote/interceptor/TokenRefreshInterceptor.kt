@@ -28,8 +28,15 @@ import java.io.IOException
 internal class TokenRefreshInterceptor(
     /** True when the outgoing request will carry a user token. */
     private val hasUserToken: () -> Boolean,
-    /** Performs the refresh and returns the new access token, or null on failure. */
-    private val refresh: () -> String?,
+    /**
+     * Performs the refresh and returns the new access token, or null on failure.
+     *
+     * Receives the access token that was rejected. The repository uses it to tell
+     * "nobody has refreshed while this request was in flight" from "another
+     * request already refreshed and stored a new token", so concurrent 401s do
+     * not each spend another refresh-token rotation.
+     */
+    private val refresh: (failedAccessToken: String?) -> String?,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -57,8 +64,13 @@ internal class TokenRefreshInterceptor(
         // A refresh that fails at the network level lands in the same place: the
         // caller gets the 401 rather than a second attempt that would fail the
         // same way after another timeout.
+        val failedAccessToken = request.header("Authorization")
+            ?.takeIf { it.startsWith(AUTH_HEADER_PREFIX) }
+            ?.removePrefix(AUTH_HEADER_PREFIX)
+            ?.takeIf { it.isNotBlank() }
+
         val newToken = try {
-            refresh()
+            refresh(failedAccessToken)
         } catch (_: IOException) {
             null
         }
@@ -89,5 +101,6 @@ internal class TokenRefreshInterceptor(
 
     private companion object {
         const val RETRIED_HEADER = "X-Token-Retried"
+        const val AUTH_HEADER_PREFIX = "User "
     }
 }

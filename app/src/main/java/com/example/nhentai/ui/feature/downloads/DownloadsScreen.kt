@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,6 +49,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -125,7 +127,7 @@ fun DownloadsRoute(
     // Guarded exactly as on Favourites, and seeded with the starting page so that
     // opening the screen is a no-op rather than a reset of a list already at the
     // top.
-    var resetForPage by rememberSaveable { mutableStateOf(uiState.currentPage) }
+    var resetForPage by rememberSaveable { mutableIntStateOf(uiState.currentPage) }
 
     LaunchedEffect(uiState.currentPage) {
         if (resetForPage == uiState.currentPage) return@LaunchedEffect
@@ -422,7 +424,11 @@ private fun DeleteDownloadDialog(
                     // second one: the size clause is optional because it is only
                     // known for a finished download, and a trailing " · " with
                     // nothing after it would be worse than omitting the clause.
-                    text = stringResource(R.string.dialog_delete_download_pages, entry.pageCount) +
+                    text = pluralStringResource(
+                    R.plurals.dialog_delete_download_pages,
+                    entry.pageCount,
+                    entry.pageCount,
+                ) +
                         if (entry.totalBytes > 0) {
                             stringResource(
                                 R.string.dialog_delete_download_bytes_freed,

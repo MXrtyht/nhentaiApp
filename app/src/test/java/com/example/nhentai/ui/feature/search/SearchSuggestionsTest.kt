@@ -51,32 +51,16 @@ class SearchSuggestionsTest {
             perPage: Int,
         ) = notStubbed()
 
-        override suspend fun getPopularGalleries() = notStubbed()
-        override suspend fun getGalleriesByTag(
-            tagId: Long,
-            page: Int,
-            sort: com.example.nhentai.domain.repository.GallerySortOrder,
-            perPage: Int,
-        ) = notStubbed()
-
         override suspend fun getGalleryDetail(galleryId: Long) = notStubbed()
-        override suspend fun getRelatedGalleries(galleryId: Long) = notStubbed()
         override suspend fun search(
             query: String,
             sort: com.example.nhentai.domain.repository.GallerySortOrder,
             page: Int,
         ) = notStubbed()
 
-        override suspend fun getRandomGalleryId() = notStubbed()
-        override suspend fun resolveTags(tagIds: Collection<Long>) = notStubbed()
-        override suspend fun getTagsByType(kind: TagKind, page: Int, perPage: Int) = notStubbed()
         override suspend fun getFavorites(query: String?, page: Int) = notStubbed()
         override suspend fun isFavorited(galleryId: Long) = notStubbed()
         override suspend fun setFavorite(galleryId: Long, favorite: Boolean) = notStubbed()
-        override suspend fun getDownloadUrl(
-            galleryId: Long,
-            format: com.example.nhentai.data.remote.DownloadFormat,
-        ) = notStubbed()
     }
 
     private fun tag(name: String) =

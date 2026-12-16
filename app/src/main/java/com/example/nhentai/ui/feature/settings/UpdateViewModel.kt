@@ -2,8 +2,8 @@ package com.example.nhentai.ui.feature.settings
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
+import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.nhentai.data.remote.ApiException
@@ -208,7 +208,7 @@ class UpdateViewModel @Inject constructor(
         _uiState.value = UpdateState.AwaitingInstallPermission
 
         val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-            data = Uri.parse("package:${context.packageName}")
+            data = "package:${context.packageName}".toUri()
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
@@ -322,7 +322,7 @@ class UpdateViewModel @Inject constructor(
         // deliberately leaves the state alone rather than entering
         // [UpdateState.AwaitingInstallPermission].
         val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-            data = Uri.parse("package:${context.packageName}")
+            data = "package:${context.packageName}".toUri()
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }

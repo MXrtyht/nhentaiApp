@@ -4,10 +4,8 @@ import com.example.nhentai.data.remote.dto.ApiKeyCreatedDto
 import com.example.nhentai.data.remote.dto.ApiKeyDto
 import com.example.nhentai.data.remote.dto.AutocompleteRequestDto
 import com.example.nhentai.data.remote.dto.CaptchaInfoDto
-import com.example.nhentai.data.remote.dto.CommentDto
 import com.example.nhentai.data.remote.dto.ConfigDto
 import com.example.nhentai.data.remote.dto.CreateApiKeyRequestDto
-import com.example.nhentai.data.remote.dto.DownloadResponseDto
 import com.example.nhentai.data.remote.dto.FavoriteResponseDto
 import com.example.nhentai.data.remote.dto.GalleryDetailDto
 import com.example.nhentai.data.remote.dto.GalleryListItemDto
@@ -150,23 +148,6 @@ interface NhentaiApi {
         @Query("per_page") perPage: Int = DEFAULT_PER_PAGE,
     ): PaginatedResponseDto<GalleryListItemDto>
 
-    /** `GET /api/v2/galleries/tagged` — galleries carrying [tagId]. */
-    @GET("api/v2/galleries/tagged")
-    suspend fun getGalleriesByTag(
-        @Query("tag_id") tagId: Long,
-        @Query("sort") sort: String = GallerySort.DATE.value,
-        @Query("page") page: Int = 1,
-        @Query("per_page") perPage: Int = DEFAULT_PER_PAGE,
-    ): PaginatedResponseDto<GalleryListItemDto>
-
-    /** `GET /api/v2/galleries/popular` — today's popular galleries. Very tight limit (8/min). */
-    @GET("api/v2/galleries/popular")
-    suspend fun getPopularGalleries(): List<GalleryListItemDto>
-
-    /** `GET /api/v2/galleries/random` — one random gallery id. */
-    @GET("api/v2/galleries/random")
-    suspend fun getRandomGallery(): Map<String, String>
-
     /**
      * `GET /api/v2/galleries/{galleryId}` — full detail.
      *
@@ -177,29 +158,6 @@ interface NhentaiApi {
         @Path("gallery_id") galleryId: Long,
         @Query("include") include: String = DEFAULT_INCLUDE,
     ): GalleryDetailDto
-
-    /** `GET /api/v2/galleries/{galleryId}/related` — similar galleries. */
-    @GET("api/v2/galleries/{gallery_id}/related")
-    suspend fun getRelatedGalleries(@Path("gallery_id") galleryId: Long): List<GalleryListItemDto>
-
-    /** `GET /api/v2/galleries/{galleryId}/comments` — paginated comments. */
-    @GET("api/v2/galleries/{gallery_id}/comments")
-    suspend fun getGalleryComments(
-        @Path("gallery_id") galleryId: Long,
-        @Query("page") page: Int = 1,
-        @Query("per_page") perPage: Int = DEFAULT_PER_PAGE,
-    ): PaginatedResponseDto<CommentDto>
-
-    /** `GET /api/v2/galleries/{galleryId}/comments/count` — comment count only. */
-    @GET("api/v2/galleries/{gallery_id}/comments/count")
-    suspend fun getGalleryCommentCount(@Path("gallery_id") galleryId: Long): Map<String, Int>
-
-    /** `POST /api/v2/galleries/{galleryId}/download` — short-lived archive URL. Requires auth. */
-    @POST("api/v2/galleries/{gallery_id}/download")
-    suspend fun getDownloadUrl(
-        @Path("gallery_id") galleryId: Long,
-        @Query("format") format: String = DownloadFormat.ZIP.value,
-    ): DownloadResponseDto
 
     // endregion
 
@@ -241,29 +199,6 @@ interface NhentaiApi {
     // region tags
 
     /**
-     * `GET /api/v2/tags/ids` — batch-resolve tag ids (max 100 per request).
-     * Ordered arbitrarily; build a map by id on the caller side.
-     */
-    @GET("api/v2/tags/ids")
-    suspend fun getTagsByIds(@Query("ids") ids: String): List<TagDto>
-
-    /** `GET /api/v2/tags/{tagType}` — tags of one type, paginated. */
-    @GET("api/v2/tags/{tag_type}")
-    suspend fun getTagsByType(
-        @Path("tag_type") tagType: String,
-        @Query("sort") sort: String = TagSortQuery.POPULAR.value,
-        @Query("page") page: Int = 1,
-        @Query("per_page") perPage: Int = DEFAULT_PER_PAGE,
-    ): PaginatedResponseDto<TagDto>
-
-    /** `GET /api/v2/tags/{tagType}/{slug}` — a single tag. */
-    @GET("api/v2/tags/{tag_type}/{slug}")
-    suspend fun getTagBySlug(
-        @Path("tag_type") tagType: String,
-        @Path("slug") slug: String,
-    ): TagDto
-
-    /**
      * `POST /api/v2/tags/search` — name-prefix autocomplete.
      *
      * A `POST` for a read, because the request carries a body. The server meters it
@@ -297,9 +232,6 @@ interface NhentaiApi {
          * opens the tag-suggestion panel, so it stays a separate call.
          */
         const val DEFAULT_INCLUDE = "comments,related,favorite"
-
-        /** `GET /tags/ids` accepts at most this many ids per call. */
-        const val MAX_TAG_IDS_PER_REQUEST = 100
     }
 }
 
@@ -310,17 +242,4 @@ enum class GallerySort(val value: String) {
     POPULAR_TODAY("popular-today"),
     POPULAR_WEEK("popular-week"),
     POPULAR_MONTH("popular-month"),
-}
-
-/** `sort` values for `GET /api/v2/tags/{tag_type}`. */
-internal enum class TagSortQuery(val value: String) {
-    NAME("name"),
-    POPULAR("popular"),
-}
-
-/** `format` values for the download endpoint. */
-enum class DownloadFormat(val value: String) {
-    ZIP("zip"),
-    CBZ("cbz"),
-    TORRENT("torrent"),
 }

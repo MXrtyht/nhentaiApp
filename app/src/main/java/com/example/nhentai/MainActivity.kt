@@ -70,6 +70,8 @@ class MainActivity : ComponentActivity() {
     private var activeModeId: Int = SYSTEM_DEFAULT_MODE_ID
     private var isDynamicIdleDropActive: Boolean = false
     private var idleRevertJob: Job? = null
+    private var idleRevertDelayMs = -1L
+    private var lastUserInteractionNanos = 0L
     private var lastDisplayConfigSnapshot: DisplayConfigSnapshot? = null
 
     private val readerRefreshRateScope = ReaderRefreshRateScope { active ->
@@ -248,14 +250,31 @@ class MainActivity : ComponentActivity() {
      */
     private fun notifyUserInteraction() {
         if (!isDynamicIdleDropActive) return
+        lastUserInteractionNanos = System.nanoTime()
         applyDisplayModeId(activeModeId)
-        val revertDelayMs = resolveIdleRevertDelayMs(isReaderActive = isReaderActive)
+
+        val delayMs = resolveIdleRevertDelayMs(isReaderActive = isReaderActive)
+        // Touch moves arrive at display frequency. Updating a timestamp is cheap;
+        // cancelling and relaunching the revert job on every move was not. The
+        // single loop wakes at the deadline, re-reads the timestamp, and only
+        // reverts after the configured idle window has actually elapsed. A policy
+        // change (reader enter/leave) replaces the loop so the new delay applies.
+        if (idleRevertJob?.isActive == true && idleRevertDelayMs == delayMs) return
+
         idleRevertJob?.cancel()
+        idleRevertDelayMs = delayMs
         idleRevertJob = lifecycleScope.launch {
-            delay(revertDelayMs)
+            while (true) {
+                val requiredDelayMs = resolveIdleRevertDelayMs(isReaderActive = isReaderActive)
+                val elapsedMs = (System.nanoTime() - lastUserInteractionNanos) / 1_000_000
+                val remainingMs = requiredDelayMs - elapsedMs
+                if (remainingMs <= 0L) break
+                delay(remainingMs)
+            }
             if (isDynamicIdleDropActive) {
                 applyDisplayModeId(SYSTEM_DEFAULT_MODE_ID)
             }
+            idleRevertJob = null
         }
     }
 

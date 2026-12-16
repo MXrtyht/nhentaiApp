@@ -47,6 +47,7 @@ import com.example.nhentai.domain.search.toSearchQuery
 import com.example.nhentai.ui.feature.detail.DetailRoute
 import com.example.nhentai.ui.feature.downloads.DownloadsRoute
 import com.example.nhentai.ui.feature.favorites.FavoritesRoute
+import com.example.nhentai.ui.feature.imagesearch.ImageSearchRoute
 import com.example.nhentai.ui.feature.search.SearchRoute
 import com.example.nhentai.ui.feature.settings.SettingsApiKeysRoute
 import com.example.nhentai.ui.feature.settings.SettingsRegisterRoute
@@ -214,6 +215,11 @@ fun NhentaiApp(
                     onSearch = { query ->
                         navController.navigate(Destination.SearchQuery.createRoute(query))
                     },
+                    onImageSearch = { imageUri ->
+                        navController.navigate(Destination.ImageSearch.createRoute(imageUri)) {
+                            launchSingleTop = true
+                        }
+                    },
                     chrome = chrome,
                 )
             }
@@ -274,6 +280,32 @@ fun NhentaiApp(
                 popExitTransition = { accountSubPopExit() },
             ) {
                 SearchRoute(
+                    onGalleryClick = { galleryId, bounds, cover, gallery ->
+                        sharedTransition.begin(
+                            galleryId,
+                            bounds,
+                            cover,
+                            gallery.title,
+                            gallery.japaneseTitle,
+                        )
+                        navController.navigate(Destination.GalleryDetail.createRoute(galleryId))
+                    },
+                )
+            }
+
+            composable(
+                route = Destination.ImageSearch.route,
+                arguments = listOf(
+                    navArgument(Destination.ImageSearch.ARG_IMAGE_URI) {
+                        type = NavType.StringType
+                    },
+                ),
+                enterTransition = { fadeIn(animationSpec = tween(180)) },
+                exitTransition = { accountSubExit() },
+                popEnterTransition = { accountSubPopEnter() },
+                popExitTransition = { accountSubPopExit() },
+            ) {
+                ImageSearchRoute(
                     onGalleryClick = { galleryId, bounds, cover, gallery ->
                         sharedTransition.begin(
                             galleryId,
