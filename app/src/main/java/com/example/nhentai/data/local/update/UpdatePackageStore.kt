@@ -44,10 +44,14 @@ class UpdatePackageStore @Inject constructor(
      * obvious if one is ever left behind.
      */
     fun packageFile(versionName: String): File =
-        File(directory, "update-$versionName.apk")
+        File(directory, "update-${sanitizeVersion(versionName)}.apk")
 
     /** The temporary file a download writes before being renamed into place. */
-    fun partialFile(versionName: String): File = File(directory, "update-$versionName.apk.part")
+    fun partialFile(versionName: String): File =
+        File(directory, "update-${sanitizeVersion(versionName)}.apk.part")
+
+    private fun sanitizeVersion(versionName: String): String =
+        versionName.trim().replace(Regex("[^A-Za-z0-9._+-]"), "_").ifBlank { "unknown" }
 
     /** Ensures [directory] exists, returning it. */
     fun ensureDirectory(): File = directory.apply { if (!exists()) mkdirs() }

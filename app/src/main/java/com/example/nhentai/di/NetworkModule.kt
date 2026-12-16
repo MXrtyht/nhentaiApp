@@ -226,4 +226,9 @@ object NetworkModule {
     @Singleton
     fun provideUpdateApi(@Named("updateRetrofit") retrofit: Retrofit): UpdateApi =
         retrofit.create(UpdateApi::class.java)
+
+    @Provides
+    @Singleton
+    @Named("updateManifestUrl")
+    fun provideUpdateManifestUrl(): String = UpdateApi.LATEST_MANIFEST_URL
 }

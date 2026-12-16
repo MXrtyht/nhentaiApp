@@ -35,3 +35,26 @@ data class GitHubAssetDto(
     val size: Long = 0,
     @SerialName("content_type") val contentType: String? = null,
 )
+
+/**
+ * Lightweight release manifest (`update.json`) attached to a GitHub Release.
+ *
+ * Served via `github.com/{owner}/{repo}/releases/latest/download/update.json`
+ * (redirected to `objects.githubusercontent.com`), bypassing `api.github.com`'s
+ * 60 req/hr unauthenticated IP rate limit that shared proxies frequently hit.
+ */
+@Serializable
+data class UpdateManifestDto(
+    /** Version as published, e.g. `1.4.9`. */
+    val versionName: String,
+    /** Raw release tag, e.g. `v1.4.9`, when provided by the manifest generator. */
+    val tagName: String? = null,
+    /** Direct HTTPS download URL for the release APK asset. */
+    val downloadUrl: String,
+    /** Asset byte length, or 0 if omitted. */
+    val sizeBytes: Long = 0L,
+    /** Markdown release notes. */
+    val notes: String = "",
+    val prerelease: Boolean = false,
+    val draft: Boolean = false,
+)

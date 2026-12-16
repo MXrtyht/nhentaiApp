@@ -8,6 +8,8 @@ import com.example.nhentai.BuildConfig
 import com.example.nhentai.data.local.update.UpdatePackageStore
 import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.data.remote.UpdateApi
+import com.example.nhentai.data.remote.dto.GitHubReleaseDto
+import com.example.nhentai.data.remote.dto.UpdateManifestDto
 import com.example.nhentai.domain.model.UpdateInfo
 import com.example.nhentai.domain.model.isUpdateAvailable
 import com.example.nhentai.domain.repository.InstallProgress
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.ResponseBody
@@ -49,43 +52,106 @@ class UpdateRepositoryImpl @Inject constructor(
      * or hitting nhentai's rate limiter on `objects.githubusercontent.com`.
      */
     @param:Named("mediaHttp") private val httpClient: OkHttpClient,
+    @param:Named("updateManifestUrl") private val manifestUrl: String,
 ) : UpdateRepository {
 
     override val currentVersionName: String = BuildConfig.VERSION_NAME
 
-    override suspend fun checkForUpdate(): Result<UpdateInfo?> = githubCall {
+    override suspend fun checkForUpdate(): Result<UpdateInfo?> {
+        val manifestResult = githubCall {
+            api.getUpdateManifest(manifestUrl)
+        }.mapCatching { manifest ->
+            manifest.toUpdateInfoOrNull()
+        }
+
+        val manifestError = manifestResult.exceptionOrNull() ?: return manifestResult
+
+        // Transport errors (offline, timeout, DNS, TLS) affect reaching GitHub itself;
+        // fail fast instead of waiting on a second 30-second timeout in the fallback.
+        if (manifestError is ApiException.Network) {
+            return manifestResult
+        }
+
+        Log.w(TAG, "manifest check failed (${manifestError.message}); falling back to GitHub REST API")
+        return checkLatestReleaseFallback()
+    }
+
+    private suspend fun checkLatestReleaseFallback(): Result<UpdateInfo?> = githubCall {
         api.getLatestRelease(
             owner = UpdateApi.REPO_OWNER,
             repo = UpdateApi.REPO_NAME,
         )
     }.mapCatching { release ->
+        release.toUpdateInfoOrNull()
+    }
+
+    private fun UpdateManifestDto.toUpdateInfoOrNull(): UpdateInfo? {
+        if (draft || prerelease) return null
+
+        val remoteTag = tagName?.takeIf { it.isNotBlank() } ?: versionName
+        if (!isUpdateAvailable(current = currentVersionName, remote = remoteTag)) {
+            return null
+        }
+
+        val resolvedUrl = downloadUrl.trim()
+        if (resolvedUrl.isEmpty()) {
+            Log.w(TAG, "manifest $remoteTag has blank downloadUrl; ignoring")
+            return null
+        }
+        validateDownloadUrl(resolvedUrl)
+
+        val normalizedVersion = versionName.trim().removePrefix("v").removePrefix("V")
+            .ifBlank { remoteTag.trim().removePrefix("v").removePrefix("V") }
+
+        return UpdateInfo(
+            versionName = normalizedVersion,
+            downloadUrl = resolvedUrl,
+            sizeBytes = sizeBytes.coerceAtLeast(0L),
+            notes = notes,
+        )
+    }
+
+    private fun GitHubReleaseDto.toUpdateInfoOrNull(): UpdateInfo? {
         // A draft or a prerelease is not something to push at users: the first is
         // unpublished by definition, the second is the publisher saying "not
         // ready". GitHub's `/latest` already excludes both, but the flag is
         // checked so a future endpoint change cannot silently start offering them.
-        if (release.draft || release.prerelease) return@mapCatching null
+        if (draft || prerelease) return null
 
-        val tag = release.tagName
+        val tag = tagName
         if (!isUpdateAvailable(current = currentVersionName, remote = tag)) {
-            return@mapCatching null
+            return null
         }
 
-        val apk = release.assets.firstOrNull { asset ->
+        val apk = assets.firstOrNull { asset ->
             asset.name.endsWith(".apk", ignoreCase = true)
         } ?: run {
             // A release announcing a new version but attaching nothing to install.
             // Treated as "no update" rather than as an error: there is genuinely
             // nothing the user could do about it.
             Log.w(TAG, "release $tag has no apk asset; ignoring")
-            return@mapCatching null
+            return null
         }
 
-        UpdateInfo(
+        val resolvedUrl = apk.browserDownloadUrl.trim()
+        validateDownloadUrl(resolvedUrl)
+
+        return UpdateInfo(
             versionName = tag.trim().removePrefix("v").removePrefix("V"),
-            downloadUrl = apk.browserDownloadUrl,
-            sizeBytes = apk.size,
-            notes = release.body.orEmpty(),
+            downloadUrl = resolvedUrl,
+            sizeBytes = apk.size.coerceAtLeast(0L),
+            notes = body.orEmpty(),
         )
+    }
+
+    private fun validateDownloadUrl(rawUrl: String) {
+        val parsed = rawUrl.toHttpUrlOrNull()
+        val allowed = parsed != null && (parsed.isHttps || parsed.host in LOCAL_TEST_HOSTS)
+        if (!allowed) {
+            throw ApiException.Serialization(
+                IOException("Invalid update download URL: $rawUrl"),
+            )
+        }
     }
 
     override fun downloadAndInstall(update: UpdateInfo): Flow<InstallProgress> = flow {
@@ -287,6 +353,8 @@ class UpdateRepositoryImpl @Inject constructor(
 
         /** Smallest change in fraction worth emitting, i.e. one percent. */
         const val PROGRESS_STEP = 0.01f
+
+        val LOCAL_TEST_HOSTS = setOf("localhost", "127.0.0.1", "::1")
     }
 }
 

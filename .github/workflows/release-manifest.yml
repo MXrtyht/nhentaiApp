@@ -1,0 +1,68 @@
+name: Publish Update Manifest
+
+on:
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish update.json for (leave empty for latest)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  publish-manifest:
+    name: Generate and upload update.json
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (!github.event.release.draft && !github.event.release.prerelease)
+    steps:
+      - name: Generate and upload update.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DISPATCH_TAG: ${{ inputs.tag }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+
+          tag="${DISPATCH_TAG:-$EVENT_TAG}"
+          if [ -z "$tag" ]; then
+            tag=$(gh api "repos/${REPO}/releases/latest" --jq '.tag_name')
+          fi
+
+          if [ -z "$tag" ]; then
+            echo "No published release tag found."
+            exit 1
+          fi
+
+          encoded_tag=$(jq -rn --arg t "$tag" '$t | @uri')
+          release_json=$(gh api "repos/${REPO}/releases/tags/${encoded_tag}")
+
+          is_draft=$(printf '%s' "$release_json" | jq -r '.draft')
+          is_prerelease=$(printf '%s' "$release_json" | jq -r '.prerelease')
+          if [ "$is_draft" = "true" ] || [ "$is_prerelease" = "true" ]; then
+            echo "Skipping draft or prerelease: ${tag}"
+            exit 0
+          fi
+
+          apk_url=$(printf '%s' "$release_json" | jq -r '[.assets[] | select(.name | test("\\.apk$"; "i"))][0].browser_download_url // empty')
+          if [ -z "$apk_url" ]; then
+            echo "No .apk asset found on release ${tag}; skipping update.json upload."
+            exit 0
+          fi
+
+          printf '%s' "$release_json" | jq '{
+            versionName: (.tag_name | gsub("^\\s+|\\s+$"; "") | ltrimstr("v") | ltrimstr("V")),
+            tagName: .tag_name,
+            downloadUrl: ([.assets[] | select(.name | test("\\.apk$"; "i"))][0].browser_download_url),
+            sizeBytes: ([.assets[] | select(.name | test("\\.apk$"; "i"))][0].size // 0),
+            notes: (.body // "")
+          }' > update.json
+
+          cat update.json
+          gh release upload "$tag" update.json --repo "$REPO" --clobber

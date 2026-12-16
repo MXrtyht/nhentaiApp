@@ -22,6 +22,7 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -80,6 +81,7 @@ class UpdateRepositoryImplTest {
             api = api,
             packageStore = UpdatePackageStore(context),
             httpClient = client,
+            manifestUrl = server.url("/update.json").toString(),
         )
     }
 
@@ -132,7 +134,167 @@ class UpdateRepositoryImplTest {
     }
 
     @Test
+    fun `checkForUpdate reads update manifest without calling GitHub REST API`() = runTest {
+        val apkUrl = server.url("/releases/download/v99.0.0/app-release.apk").toString()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "versionName": "99.0.0",
+                      "tagName": "v99.0.0",
+                      "downloadUrl": "$apkUrl",
+                      "sizeBytes": 12345,
+                      "notes": "Bug fixes"
+                    }
+                    """.trimIndent(),
+                ),
+        )
+
+        val result = repository.checkForUpdate()
+        val update = result.getOrNull()
+
+        assertNotNull(update)
+        assertEquals("99.0.0", update!!.versionName)
+        assertEquals(apkUrl, update.downloadUrl)
+        assertEquals(12345L, update.sizeBytes)
+        assertEquals("Bug fixes", update.notes)
+        assertEquals(1, server.requestCount)
+        assertEquals("/update.json", server.takeRequest().path)
+    }
+
+    @Test
+    fun `checkForUpdate follows 302 redirect on manifest and returns null when up to date`() = runTest {
+        val apkUrl = server.url("/app.apk").toString()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(302)
+                .addHeader("Location", "/cdn/update.json"),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "versionName": "1.0.0",
+                      "tagName": "v1.0.0",
+                      "downloadUrl": "$apkUrl",
+                      "sizeBytes": 100,
+                      "notes": ""
+                    }
+                    """.trimIndent(),
+                ),
+        )
+
+        val result = repository.checkForUpdate()
+
+        assertTrue(result.isSuccess)
+        assertNull(result.getOrNull())
+        assertEquals(2, server.requestCount)
+        assertEquals("/update.json", server.takeRequest().path)
+        assertEquals("/cdn/update.json", server.takeRequest().path)
+    }
+
+    @Test
+    fun `checkForUpdate falls back to GitHub REST API when manifest returns 404`() = runTest {
+        val apkUrl = server.url("/releases/download/v99.0.0/app-release.apk").toString()
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "tag_name": "v99.0.0",
+                      "html_url": "https://github.com/Teacherhand123/nhentaiApp/releases/tag/v99.0.0",
+                      "body": "Fallback notes",
+                      "prerelease": false,
+                      "draft": false,
+                      "assets": [
+                        {
+                          "name": "app-release.apk",
+                          "browser_download_url": "$apkUrl",
+                          "size": 54321
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+        )
+
+        val result = repository.checkForUpdate()
+        val update = result.getOrNull()
+
+        assertNotNull(update)
+        assertEquals("99.0.0", update!!.versionName)
+        assertEquals(apkUrl, update.downloadUrl)
+        assertEquals(54321L, update.sizeBytes)
+        assertEquals("Fallback notes", update.notes)
+        assertEquals(2, server.requestCount)
+        assertEquals("/update.json", server.takeRequest().path)
+        assertEquals(
+            "/repos/${UpdateApi.REPO_OWNER}/${UpdateApi.REPO_NAME}/releases/latest",
+            server.takeRequest().path,
+        )
+    }
+
+    @Test
+    fun `checkForUpdate falls back to GitHub REST API when manifest downloadUrl is insecure`() = runTest {
+        val validApkUrl = server.url("/app.apk").toString()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "versionName": "99.0.0",
+                      "downloadUrl": "http://insecure.example.com/app.apk",
+                      "sizeBytes": 100
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "tag_name": "v99.0.0",
+                      "html_url": "https://github.com/Teacherhand123/nhentaiApp/releases/tag/v99.0.0",
+                      "assets": [
+                        {
+                          "name": "app-release.apk",
+                          "browser_download_url": "$validApkUrl",
+                          "size": 200
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+        )
+
+        val update = repository.checkForUpdate().getOrNull()
+        assertNotNull(update)
+        assertEquals(validApkUrl, update!!.downloadUrl)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `checkForUpdate fails fast on manifest network error without calling fallback`() = runTest {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+
+        val error = repository.checkForUpdate().exceptionOrNull()
+
+        assertTrue("Expected Network, got $error", error is ApiException.Network)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun `checkForUpdate maps GitHub 403 rate limit to ApiException RateLimited`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(
             MockResponse()
                 .setResponseCode(403)
@@ -150,6 +312,7 @@ class UpdateRepositoryImplTest {
 
     @Test
     fun `checkForUpdate maps 404 to ApiException NotFound`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(404).setBody("""{"message":"Not Found"}"""))
 
         val error = repository.checkForUpdate().exceptionOrNull()
@@ -158,6 +321,7 @@ class UpdateRepositoryImplTest {
 
     @Test
     fun `checkForUpdate maps 502 to ApiException Server`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(502).setBody("Bad Gateway"))
 
         val error = repository.checkForUpdate().exceptionOrNull()
@@ -167,6 +331,12 @@ class UpdateRepositoryImplTest {
 
     @Test
     fun `checkForUpdate maps captive portal HTML response to Serialization`() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "text/html")
+                .setBody("<html><body>Please sign in to Wi-Fi</body></html>"),
+        )
         server.enqueue(
             MockResponse()
                 .setResponseCode(200)

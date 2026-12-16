@@ -88,7 +88,7 @@ RELEASE_KEY_PASSWORD=...
 - **下载引擎**：`MangaDownloadWorker` 全局共享 `Semaphore(2)` 与 `TokenBucket(2 req/s)`；支持去重、零页拦截、`ExistingWorkPolicy.REPLACE` 断点续传、死代理 5 秒快速探测与连续 5 页失败熔断；写 `.part` 后原子重命名。
 - **冷启动与内存边界**：`StoragePreferences` 维护 `SharedPreferences` 冷启动快照与 `DiskCacheBudgetResolver` 对齐，结合 `AppStartup` 后台预热 `SingletonImageLoader` 消除首帧主线程 I/O；阅读器按屏宽与 `min(2× 屏高, 4096 px)` 限制解码尺寸，离线阅读并发读取图片头比例（`Semaphore(8)`）。
 - **刷新率与交互联动**：`DisplayRefreshRate` 统一解析 `SystemDefault`、`Variable` 与 `Fixed` 策略（常规 400 ms / 阅读器 180 ms 静止回落），监听多屏/折叠屏与分辨率变化；`ChromeVisibility` 通过 `nestedScrollConnection` 消费精确像素增量并在停止滑动后自动吸附；转场裁剪轮廓使用按帧 `progress` 参数化的 `data class Shape` 保证逐帧失效重绘。
-- **应用内更新与本地化**：通过独立 Retrofit 查询 GitHub Releases 并校验 `canRequestPackageInstalls()`，区分超时、DNS、TLS、限流等待时间与存储异常；通过覆盖 `LocalConfiguration` 与 `LocalResources` 实现中英实时切换，API 原文永不翻译。
+- **应用内更新与本地化**：通过独立 Retrofit 优先请求 GitHub Release 静态 `update.json` 清单（绕开 `api.github.com` 60 次/小时未认证 IP 限流，缺失或异常时自动回退 REST API），并提前校验 `canRequestPackageInstalls()`，区分超时、DNS、TLS、限流等待时间与存储异常；通过覆盖 `LocalConfiguration` 与 `LocalResources` 实现中英实时切换，API 原文永不翻译。
 
 </details>
 
