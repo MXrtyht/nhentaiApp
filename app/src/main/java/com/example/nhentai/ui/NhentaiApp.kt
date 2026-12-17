@@ -37,9 +37,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.nhentai.ui.common.LocalOnUserActivity
-import com.example.nhentai.ui.common.LocalStatusBarScrimState
-import com.example.nhentai.ui.common.StatusBarScrim
-import com.example.nhentai.ui.common.StatusBarScrimState
 import com.example.nhentai.ui.component.BannerQueueState
 import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.component.TopBannerHost
@@ -110,13 +107,6 @@ fun NhentaiApp(
     // still waiting.
     val bannerQueue = remember { BannerQueueState() }
 
-    // Owned here, written by whichever destination hides the system bars.
-    //
-    // Created at the root because the scrim it controls is the destination's
-    // *sibling*, not its child: a value provided inside the reader's route would
-    // never reach the scrim drawn beside it.
-    val scrimState = remember { StatusBarScrimState() }
-
     // Shown above every destination so a session ending is reported wherever the
     // user happens to be, rather than only inside Settings.
     val sessionEventsViewModel: SessionEventViewModel = hiltViewModel()
@@ -168,12 +158,8 @@ fun NhentaiApp(
 
     // Provided above the navigation graph so every screen and every section frame
     // reaches the same queue without a parameter threaded through all of them.
-    //
-    // The scrim state rides along: the reader submits a claim on it, and the scrim
-    // drawn below reads the result -- see [StatusBarScrimState].
     CompositionLocalProvider(
         LocalBannerQueue provides bannerQueue,
-        LocalStatusBarScrimState provides scrimState,
         LocalOnUserActivity provides onUserActivity,
     ) {
         Surface(
@@ -563,25 +549,6 @@ fun NhentaiApp(
         }
 
         SharedGalleryReturnOverlay(transition = sharedTransition)
-
-        // Drawn above the navigation graph so it tints whatever content is
-        // scrolled underneath the status bar. Relies on Compose rather than
-        // SystemBarStyle, which several OEM skins ignore.
-        //
-        // Dimmed away when the destination under it has hidden the system bars --
-        // the reader in immersive mode. The scrim exists to keep the clock
-        // readable; a full-screen page has no clock, so a 45% black band across the
-        // artwork is only a smear.
-        //
-        // It stays composed and ramps its alpha rather than being unmounted, so it
-        // leaves over the same beat as the system bars instead of blinking out a
-        // frame ahead of them. The destination submits this claim through
-        // [StatusBarScrimState]; see the note there for why the flag travels
-        // upwards rather than being read from the reader's view model.
-        StatusBarScrim(
-            visible = scrimState.visible,
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
 
         // Single app-wide overlay host for [bannerQueue], stacked above the
         // navigation graph so every destination shares one sequential banner queue.

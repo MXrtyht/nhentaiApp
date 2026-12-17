@@ -2,7 +2,7 @@ name: Publish Update Manifest
 
 on:
   release:
-    types: [published, edited]
+    types: [published, released, edited]
   workflow_dispatch:
     inputs:
       tag:
@@ -13,56 +13,132 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-manifest-${{ github.event.release.tag_name || inputs.tag || 'latest' }}
+  cancel-in-progress: false
+
 jobs:
   publish-manifest:
     name: Generate and upload update.json
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: >
       github.event_name == 'workflow_dispatch' ||
       (!github.event.release.draft && !github.event.release.prerelease)
     steps:
-      - name: Generate and upload update.json
+      - name: Generate, validate, and upload update.json
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
           DISPATCH_TAG: ${{ inputs.tag }}
           EVENT_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
 
-          tag="${DISPATCH_TAG:-$EVENT_TAG}"
+          raw_tag="${DISPATCH_TAG:-$EVENT_TAG}"
+          tag=$(printf '%s' "$raw_tag" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
           if [ -z "$tag" ]; then
-            tag=$(gh api "repos/${REPO}/releases/latest" --jq '.tag_name')
+            tag=$(gh api "repos/${REPO}/releases/latest" --jq '.tag_name // empty')
           fi
 
           if [ -z "$tag" ]; then
-            echo "No published release tag found."
+            echo "::error::No published release tag found."
             exit 1
           fi
 
           encoded_tag=$(jq -rn --arg t "$tag" '$t | @uri')
-          release_json=$(gh api "repos/${REPO}/releases/tags/${encoded_tag}")
 
-          is_draft=$(printf '%s' "$release_json" | jq -r '.draft')
-          is_prerelease=$(printf '%s' "$release_json" | jq -r '.prerelease')
-          if [ "$is_draft" = "true" ] || [ "$is_prerelease" = "true" ]; then
-            echo "Skipping draft or prerelease: ${tag}"
-            exit 0
+          # Handle the common race where a release is published slightly before its
+          # APK finishes uploading; manual dispatches fail fast instead of waiting.
+          max_attempts=5
+          retry_delay_seconds=15
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            max_attempts=1
           fi
 
-          apk_url=$(printf '%s' "$release_json" | jq -r '[.assets[] | select(.name | test("\\.apk$"; "i"))][0].browser_download_url // empty')
+          release_json=""
+          apk_name=""
+          apk_url=""
+          for attempt in $(seq 1 "$max_attempts"); do
+            release_json=$(gh api "repos/${REPO}/releases/tags/${encoded_tag}")
+
+            is_draft=$(printf '%s' "$release_json" | jq -r '.draft')
+            is_prerelease=$(printf '%s' "$release_json" | jq -r '.prerelease')
+            if [ "$is_draft" = "true" ] || [ "$is_prerelease" = "true" ]; then
+              echo "Skipping draft or prerelease: ${tag}"
+              exit 0
+            fi
+
+            selected_apk=$(printf '%s' "$release_json" | jq -c '
+              [.assets[] | select((.state // "uploaded") == "uploaded" and (.name | test("\\.apk$"; "i")))] as $apks
+              | (
+                  ($apks | map(select((.name | test("unsigned|debug"; "i")) | not) | select(.name | test("release"; "i"))) | first)
+                  // ($apks | map(select((.name | test("unsigned|debug"; "i")) | not)) | first)
+                  // ($apks | map(select(.name | test("release"; "i"))) | first)
+                  // ($apks | first)
+                ) // empty
+            ')
+
+            if [ -n "$selected_apk" ]; then
+              apk_name=$(printf '%s' "$selected_apk" | jq -r '.name')
+              apk_url=$(printf '%s' "$selected_apk" | jq -r '.browser_download_url // empty')
+              if [ -n "$apk_url" ]; then
+                break
+              fi
+            fi
+
+            if [ "$attempt" -lt "$max_attempts" ]; then
+              echo "Attempt ${attempt}/${max_attempts}: no uploaded .apk asset on ${tag} yet; retrying in ${retry_delay_seconds}s..."
+              sleep "$retry_delay_seconds"
+            fi
+          done
+
           if [ -z "$apk_url" ]; then
-            echo "No .apk asset found on release ${tag}; skipping update.json upload."
+            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              echo "::error::No uploaded .apk asset found on release ${tag}."
+              exit 1
+            fi
+            echo "::warning::No uploaded .apk asset found on release ${tag} after ${max_attempts} attempt(s); skipping update.json upload."
             exit 0
           fi
 
-          printf '%s' "$release_json" | jq '{
+          printf '%s' "$release_json" | jq --argjson apk "$selected_apk" '{
             versionName: (.tag_name | gsub("^\\s+|\\s+$"; "") | ltrimstr("v") | ltrimstr("V")),
             tagName: .tag_name,
-            downloadUrl: ([.assets[] | select(.name | test("\\.apk$"; "i"))][0].browser_download_url),
-            sizeBytes: ([.assets[] | select(.name | test("\\.apk$"; "i"))][0].size // 0),
-            notes: (.body // "")
+            downloadUrl: $apk.browser_download_url,
+            sizeBytes: ($apk.size // 0),
+            notes: (.body // ""),
+            prerelease: (.prerelease // false),
+            draft: (.draft // false)
           }' > update.json
 
+          # Validate the manifest schema against what the Android client requires.
+          jq -e '
+            (.versionName | type == "string" and length > 0) and
+            (.tagName | type == "string" and length > 0) and
+            (.downloadUrl | type == "string" and startswith("https://")) and
+            (.sizeBytes | type == "number" and . > 0) and
+            (.prerelease == false) and
+            (.draft == false)
+          ' update.json > /dev/null
+
+          echo "Selected APK asset: ${apk_name}"
           cat update.json
           gh release upload "$tag" update.json --repo "$REPO" --clobber
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            version_name=$(jq -r '.versionName' update.json)
+            size_bytes=$(jq -r '.sizeBytes' update.json)
+            {
+              echo "### Published \`update.json\`"
+              echo ""
+              echo "| Field | Value |"
+              echo "| :--- | :--- |"
+              echo "| Tag | \`${tag}\` |"
+              echo "| Version | \`${version_name}\` |"
+              echo "| APK Asset | \`${apk_name}\` |"
+              echo "| Size (bytes) | \`${size_bytes}\` |"
+              echo "| Download URL | ${apk_url} |"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

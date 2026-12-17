@@ -97,22 +97,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Edge to edge, with a different treatment per bar.
-        //
-        // Navigation bar: fully transparent. `enableEdgeToEdge()` defaults it to a
-        // scrim so the gesture handle stays visible, but that read as a grey band
-        // around the pill.
-        //
-        // Status bar: a light scrim. Content scrolls underneath it, and with no
-        // scrim at all the clock sits directly on artwork.
+        // Edge to edge with both system bars fully transparent.
+        // `enableEdgeToEdge()` defaults the navigation bar to a scrim so the
+        // gesture handle stays visible, which read as a grey band around the pill,
+        // and the status bar is kept clear as well.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
-                // A faint scrim rather than fully clear: content scrolls underneath
-                // the bar, and without it the clock and battery sit directly on
-                // artwork and become unreadable. Light enough to still read as
-                // "the content is behind here".
-                STATUS_BAR_SCRIM,
-                STATUS_BAR_SCRIM,
+                Color.TRANSPARENT,
+                Color.TRANSPARENT,
             ),
             navigationBarStyle = SystemBarStyle.auto(
                 Color.TRANSPARENT,
@@ -375,15 +367,5 @@ class MainActivity : ComponentActivity() {
     private companion object {
         /** Requests system-managed dynamic refresh-rate scheduling. */
         const val SYSTEM_DEFAULT_MODE_ID = 0
-
-        /**
-         * 45% black scrim over the status bar.
-         *
-         * Content scrolls underneath the bar, so a scrim is what keeps the clock
-         * and battery readable over arbitrary artwork. 45% is dark enough to
-         * guarantee contrast on light covers while still showing that there is
-         * content behind it.
-         */
-        val STATUS_BAR_SCRIM = Color.argb(115, 0, 0, 0)
     }
 }

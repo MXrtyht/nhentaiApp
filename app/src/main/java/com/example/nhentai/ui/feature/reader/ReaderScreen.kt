@@ -88,7 +88,6 @@ import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.component.LocalBannerQueue
 import com.example.nhentai.ui.common.LocalReaderRefreshRateScope
-import com.example.nhentai.ui.common.LocalStatusBarScrimState
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
@@ -148,19 +147,6 @@ fun ReaderRoute(
     // the app would come back from a gallery with no status bar and a bottom
     // navigation that draws under the gesture handle.
     SystemBarsVisibility(hidden = uiState.isImmersive)
-
-    // The scrim too.
-    //
-    // `StatusBarScrim` is drawn at the root for every screen, so hiding the bars
-    // alone left a 45% black band across the top of the artwork -- a tint with
-    // nothing behind it to tint. It exists to keep the clock readable; with no
-    // clock, it is only a smear.
-    //
-    // The scrim is a sibling of this destination, not an ancestor, so the claim
-    // has to travel through a shared holder rather than downwards. See
-    // [StatusBarScrimState] for what goes wrong with the obvious approach.
-    val scrimState = LocalStatusBarScrimState.current
-    if (uiState.isImmersive) scrimState.HiddenWhileComposed()
     LocalReaderRefreshRateScope.current.ActiveWhileComposed()
 
     Box(modifier = modifier.fillMaxSize()) {
