@@ -7,16 +7,22 @@ import com.example.nhentai.domain.model.ImageSearchMatch
 import com.example.nhentai.domain.repository.ImageSearchRepository
 import com.example.nhentai.testutil.MainDispatcherRule
 import com.example.nhentai.ui.navigation.Destination
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -24,6 +30,9 @@ class ImageSearchViewModelTest {
 
     @get:Rule
     val dispatcherRule = MainDispatcherRule()
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private class FakeImageSearchRepository : ImageSearchRepository {
         var result: Result<List<ImageSearchMatch>> = Result.success(emptyList())
@@ -194,4 +203,83 @@ class ImageSearchViewModelTest {
             assertTrue(repo.receivedPayloads.isEmpty())
         }
 
+    @Test
+    fun `copyBoundedToFile streams exact bytes and deletes partial file on error or cancel`() {
+        val dir = tempFolder.newFolder("stream")
+        val okTarget = File(dir, "ok.part")
+        val payload = ByteArray(DEFAULT_BUFFER_SIZE * 2 + 123) { (it % 251).toByte() }
+        val written = ImageSearchViewModel.copyBoundedToFile(
+            stream = ByteArrayInputStream(payload),
+            targetFile = okTarget,
+            maxBytes = payload.size,
+        )
+        assertEquals(payload.size.toLong(), written)
+        assertArrayEquals(payload, okTarget.readBytes())
+
+        val emptyTarget = File(dir, "empty.part")
+        assertThrows(IOException::class.java) {
+            ImageSearchViewModel.copyBoundedToFile(
+                stream = ByteArrayInputStream(ByteArray(0)),
+                targetFile = emptyTarget,
+                maxBytes = 1024,
+            )
+        }
+        assertFalse(emptyTarget.exists())
+
+        val bigTarget = File(dir, "big.part")
+        assertThrows(IOException::class.java) {
+            ImageSearchViewModel.copyBoundedToFile(
+                stream = ByteArrayInputStream(payload),
+                targetFile = bigTarget,
+                maxBytes = payload.size - 1,
+            )
+        }
+        assertFalse(bigTarget.exists())
+
+        val cancelledTarget = File(dir, "cancelled.part")
+        var chunks = 0
+        assertThrows(CancellationException::class.java) {
+            ImageSearchViewModel.copyBoundedToFile(
+                stream = ByteArrayInputStream(payload),
+                targetFile = cancelledTarget,
+                maxBytes = payload.size,
+                onChunk = {
+                    if (++chunks == 2) throw CancellationException("cancelled")
+                },
+            )
+        }
+        assertFalse(cancelledTarget.exists())
+    }
+
+    @Test
+    fun `writeFileAtomically replaces target cleanly without leftover temp files`() {
+        val dir = tempFolder.newFolder("atomic")
+        val target = File(dir, "entry.jpg")
+        val first = "first-payload".toByteArray()
+        val second = "second-payload-longer".toByteArray()
+
+        ImageSearchViewModel.writeFileAtomically(target, first)
+        assertArrayEquals(first, target.readBytes())
+        assertEquals(listOf("entry.jpg"), dir.listFiles()!!.map { it.name })
+
+        ImageSearchViewModel.writeFileAtomically(target, second)
+        assertArrayEquals(second, target.readBytes())
+        assertEquals(listOf("entry.jpg"), dir.listFiles()!!.map { it.name })
+    }
+
+    @Test
+    fun `findCachedFile prefers jpg and falls back to raw suffix`() {
+        val dir = tempFolder.newFolder("cache")
+        val key = "abc123"
+        assertNull(ImageSearchViewModel.findCachedFile(dir, key))
+
+        val raw = File(dir, "$key.raw").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        assertEquals(raw, ImageSearchViewModel.findCachedFile(dir, key))
+
+        val emptyJpg = File(dir, "$key.jpg").apply { writeBytes(ByteArray(0)) }
+        assertEquals(raw, ImageSearchViewModel.findCachedFile(dir, key))
+
+        emptyJpg.writeBytes(byteArrayOf(4, 5))
+        assertEquals(emptyJpg, ImageSearchViewModel.findCachedFile(dir, key))
+    }
 }

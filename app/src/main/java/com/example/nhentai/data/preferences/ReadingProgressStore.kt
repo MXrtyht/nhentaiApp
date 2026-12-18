@@ -148,7 +148,7 @@ class ReadingProgressStore @Inject constructor(
      */
     suspend fun clearAll() {
         dataStore.edit { prefs ->
-            prefs.toProgressMap().keys.forEach { id -> prefs.remove(prefKey(id)) }
+            prefs.clearProgressEntries()
         }
     }
 
@@ -250,7 +250,7 @@ class ReadingProgressStore @Inject constructor(
     }
 
     private companion object {
-        const val KEY_PREFIX = "progress_"
+        const val KEY_PREFIX = PROGRESS_KEY_PREFIX
         const val SEPARATOR = "|"
 
         /**
@@ -296,6 +296,18 @@ fun pageToStore(page: Int, pageCount: Int): Int? = when {
     // A few pages into something longer is not a reading position.
     page <= EARLY_PAGE_THRESHOLD -> null
     else -> page
+}
+
+private const val PROGRESS_KEY_PREFIX = "progress_"
+
+/**
+ * Removes every entry whose key starts with [PROGRESS_KEY_PREFIX], including
+ * corrupted values that fail decoding and are skipped by `toProgressMap()`.
+ */
+internal fun MutablePreferences.clearProgressEntries() {
+    asMap().keys
+        .filter { it.name.startsWith(PROGRESS_KEY_PREFIX) }
+        .forEach { remove(it) }
 }
 
 /** Null when [this] does not start with [prefix]; otherwise the remainder. */

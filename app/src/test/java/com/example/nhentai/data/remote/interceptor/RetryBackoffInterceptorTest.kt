@@ -7,12 +7,14 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
@@ -227,6 +229,57 @@ class RetryBackoffInterceptorTest {
     }
 
     @Test
+    fun `parseRetryAfterMillis caps overflowing delta-seconds and normalizes edge values`() {
+        assertNull(parseRetryAfterMillis(null))
+        assertNull(parseRetryAfterMillis("   "))
+        assertNull(parseRetryAfterMillis("abc"))
+        assertNull(parseRetryAfterMillis("Wed, 21 Oct 2026 07:28:00 GMT"))
+        assertEquals(0L, parseRetryAfterMillis("0"))
+        assertEquals(0L, parseRetryAfterMillis("-10"))
+        assertEquals(42_000L, parseRetryAfterMillis(" 42 "))
+
+        val maxExactSeconds = Long.MAX_VALUE / 1_000L
+        assertEquals(maxExactSeconds * 1_000L, parseRetryAfterMillis(maxExactSeconds.toString()))
+        assertEquals(Long.MAX_VALUE, parseRetryAfterMillis((maxExactSeconds + 1L).toString()))
+        assertEquals(Long.MAX_VALUE, parseRetryAfterMillis(Long.MAX_VALUE.toString()))
+    }
+
+    @Test
+    fun `overflowing Retry-After header returns 429 without retrying`() {
+        server.enqueue(
+            MockResponse().setResponseCode(429).setHeader("Retry-After", Long.MAX_VALUE.toString()),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+
+        var retries = 0
+        val response = client(maxAttempts = 3, onRetry = { retries++ })
+            .newCall(request("/api/v2/search")).execute()
+
+        assertEquals(429, response.code)
+        response.close()
+        assertEquals("overflowing Retry-After must not wrap to 0 and retry", 0, retries)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `just-over-max Retry-After header returns 429 without retrying`() {
+        val overflowingSeconds = (Long.MAX_VALUE / 1_000L) + 1L
+        server.enqueue(
+            MockResponse().setResponseCode(429).setHeader("Retry-After", overflowingSeconds.toString()),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+
+        var retries = 0
+        val response = client(maxAttempts = 3, onRetry = { retries++ })
+            .newCall(request("/api/v2/search")).execute()
+
+        assertEquals(429, response.code)
+        response.close()
+        assertEquals("just-over-max Retry-After must not wrap negative and retry", 0, retries)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun `cancelled call is not retried or logged`() {
         server.enqueue(MockResponse().setResponseCode(200).setBodyDelay(5, TimeUnit.SECONDS))
 
@@ -293,9 +346,19 @@ class RetryBackoffInterceptorTest {
 
     @Test
     fun `cancelling one call mid-backoff does not wake another concurrent call`() {
-        server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "30"))
-        server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "1"))
-        server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+        val callBAttempts = AtomicInteger(0)
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse =
+                when (request.path) {
+                    "/api/v2/call-a" -> MockResponse().setResponseCode(429).setHeader("Retry-After", "30")
+                    "/api/v2/call-b" -> if (callBAttempts.incrementAndGet() == 1) {
+                        MockResponse().setResponseCode(429).setHeader("Retry-After", "1")
+                    } else {
+                        MockResponse().setResponseCode(200).setBody("ok")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+        }
 
         val bothInBackoff = CountDownLatch(2)
         val callAFinished = CountDownLatch(1)

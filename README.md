@@ -73,6 +73,8 @@ RELEASE_KEY_PASSWORD=...
 
 > Release 构建开启 `isMinifyEnabled` 与 `isShrinkResources`；`proguard-rules.pro` 保留 Retrofit、kotlinx.serialization、WorkManager 与 Turnstile `@JavascriptInterface` 所需入口。
 
+> GitHub Actions 发布流程：`.github/workflows/release-manifest.yml` 会在 GitHub Release 发布时构建并上传签名 `app-release.apk`，并在 Release 发布或编辑时生成并上传 `update.json`。仓库需配置 Secrets：`RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`。
+
 ---
 
 ## 🏗️ 架构与关键设计

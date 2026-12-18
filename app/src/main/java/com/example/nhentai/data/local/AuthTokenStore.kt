@@ -85,11 +85,11 @@ data class CachedUser(
  * sign the user out, and signing out must not reset their reading preferences.
  */
 @Singleton
-class AuthTokenStore @Inject constructor(
-    @ApplicationContext private val context: Context,
+class AuthTokenStore internal constructor(
+    private val dataStore: DataStore<Preferences>,
 ) {
-
-    private val dataStore = context.authDataStore
+    @Inject
+    constructor(@ApplicationContext context: Context) : this(context.authDataStore)
 
     /** Emits the current pair, or null when signed out. */
     val tokens: Flow<AuthTokens?> = dataStore.data
@@ -150,6 +150,21 @@ class AuthTokenStore @Inject constructor(
      */
     suspend fun saveUser(user: CachedUser) {
         dataStore.edit { prefs ->
+            prefs[KEY_USER_ID] = user.id
+            prefs[KEY_USERNAME] = user.username
+            prefs[KEY_SLUG] = user.slug
+            prefs[KEY_AVATAR] = user.avatarUrl
+        }
+    }
+
+    /**
+     * Stores the tokens and account together in a single DataStore transaction
+     * so a process kill between writes cannot leave mismatched or half-written state.
+     */
+    suspend fun saveSession(tokens: AuthTokens, user: CachedUser) {
+        dataStore.edit { prefs ->
+            prefs[KEY_ACCESS] = tokens.accessToken
+            prefs[KEY_REFRESH] = tokens.refreshToken
             prefs[KEY_USER_ID] = user.id
             prefs[KEY_USERNAME] = user.username
             prefs[KEY_SLUG] = user.slug

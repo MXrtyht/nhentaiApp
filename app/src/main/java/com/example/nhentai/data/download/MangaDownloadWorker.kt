@@ -28,7 +28,10 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.ConcurrentLinkedQueue
+import com.example.nhentai.data.remote.interceptor.parseRetryAfterMillis
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -348,15 +351,6 @@ class MangaDownloadWorker @AssistedInject constructor(
     }
 
     /**
-     * Thrown to stop the run when the request has been cancelled.
-     *
-     * Distinct from [ServerUnreachable]: this propagates out of `doWork` as a
-     * cancellation rather than being swallowed, and nothing is written on the way
-     * out -- the folder is being removed by whoever cancelled.
-     */
-    private class Cancelled : Exception()
-
-    /**
      * Fetches [pages], at most [MAX_CONCURRENT_PAGES] at a time.
      *
      * # Why it can stop early
@@ -381,134 +375,42 @@ class MangaDownloadWorker @AssistedInject constructor(
         initialPageBytes: Long,
         title: String,
         thumbnailUrl: String,
-    ): DownloadOutcome {
-        val failed = ConcurrentLinkedQueue<Int>()
-        val consecutiveFailures = AtomicInteger(0)
-
-        // How many pages and bytes are on disk, tracked in memory as the run proceeds
-        // so writing metadata at completion or failure does not re-walk the directory.
-        val completed = AtomicInteger(initialPresentPages)
-        val downloadedBytes = AtomicLong(initialPageBytes)
-
-        val queue = Channel<GalleryPage>(capacity = Channel.UNLIMITED)
-        pages.forEach { queue.trySend(it) }
-        queue.close()
-
-        try {
-            coroutineScope {
-                // A fixed worker pool instead of one coroutine per page: a 700-page
-                // gallery used to create 700 suspended coroutines before the first
-                // page was requested. The process-wide permits still bound actual
-                // page downloads to MAX_CONCURRENT_PAGES across every worker.
-                val workerCount = minOf(MAX_CONCURRENT_PAGES, pages.size)
-                repeat(workerCount) {
-                    launch {
-                        for (page in queue) {
-                            if (isStopped) throw Cancelled()
-
-                            // Rate first, then acquire a concurrency slot: waiting
-                            // for the token bucket while holding a permit would
-                            // waste one of the two process-wide download slots.
-                            rate.acquire()
-                            if (isStopped) throw Cancelled()
-
-                            permits.withPermit {
-                                // Checked again after taking the semaphore: the
-                                // wait can be long on a busy run, and a cancelled
-                                // download must not still issue the request.
-                                if (isStopped) throw Cancelled()
-
-                                val writtenBytes = fetchWithRetry(galleryId, page)
-                                if (writtenBytes < 0L) {
-                                    failed += page.number
-                                    val streak = consecutiveFailures.incrementAndGet()
-                                    Log.d(
-                                        TAG,
-                                        "page ${page.number} failed ($streak in a row)",
-                                    )
-                                    if (streak >= UNREACHABLE_THRESHOLD) {
-                                        Log.w(
-                                            TAG,
-                                            "$streak consecutive failures — server looks " +
-                                                "unreachable, abandoning the remaining pages",
-                                        )
-                                        throw ServerUnreachable()
-                                    }
-                                } else if (writtenBytes > 0L) {
-                                    // Anything that worked proves the route is alive.
-                                    consecutiveFailures.set(0)
-                                    downloadedBytes.addAndGet(writtenBytes)
-
-                                    // Publish the running count for the downloads
-                                    // screen. Two coroutines can finish at once (the
-                                    // semaphore allows it), so the increment is atomic
-                                    // and the value read back is whatever the last one
-                                    // left -- monotonic, never a step backwards.
-                                    val done = completed.incrementAndGet()
-
-                                    // Rate-limited, not per page.
-                                    //
-                                    // `setProgress` writes to WorkManager's own
-                                    // database, and the downloads screen only polls
-                                    // it every 500ms -- so a write per page is both
-                                    // more I/O than the reader can use and a burst on
-                                    // the DB while a gallery is arriving at two
-                                    // hundred pages a minute. Two pages finishing
-                                    // inside one window collapse into one write, which
-                                    // is exactly the resolution the ring is drawn at.
-                                    //
-                                    // The last page still gets through: the window is
-                                    // measured from the previous write, so the count
-                                    // never lags more than one window behind, and the
-                                    // completion path publishes the final figure
-                                    // regardless.
-                                    if (events.hasActiveObservers && shouldPublishProgress()) {
-                                        setProgress(
-                                            progressData(
-                                                galleryId = galleryId,
-                                                pageCount = totalPages,
-                                                downloadedPages = done,
-                                                title = title,
-                                                thumbnailUrl = thumbnailUrl,
-                                            ),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    ): DownloadOutcome = runDownloadAll(
+        pages = pages,
+        initialPresentPages = initialPresentPages,
+        initialPageBytes = initialPageBytes,
+        unreachableThreshold = UNREACHABLE_THRESHOLD,
+        maxConcurrentPages = MAX_CONCURRENT_PAGES,
+        isStopped = { isStopped },
+        acquireRate = { rate.acquire() },
+        withPermit = { block -> permits.withPermit { block() } },
+        fetchPage = { page -> fetchWithRetry(galleryId, page) },
+        onProgress = { done ->
+            // Rate-limited, not per page.
+            //
+            // `setProgress` writes to WorkManager's own database, and the downloads
+            // screen only polls it every 500ms -- so a write per page is both more
+            // I/O than the reader can use and a burst on the DB while a gallery is
+            // arriving at two hundred pages a minute. Two pages finishing inside one
+            // window collapse into one write, which is exactly the resolution the
+            // ring is drawn at.
+            //
+            // The last page still gets through: the window is measured from the
+            // previous write, so the count never lags more than one window behind,
+            // and the completion path publishes the final figure regardless.
+            if (events.hasActiveObservers && shouldPublishProgress()) {
+                setProgress(
+                    progressData(
+                        galleryId = galleryId,
+                        pageCount = totalPages,
+                        downloadedPages = done,
+                        title = title,
+                        thumbnailUrl = thumbnailUrl,
+                    ),
+                )
             }
-        } catch (_: ServerUnreachable) {
-            // Expected: the guard fired and cancelled the remaining work. The
-            // pages that were in flight are simply part of the missing set.
-        } catch (_: Cancelled) {
-            // Expected: the request was cancelled. This one rethrows rather than
-            // being swallowed -- `doWork` has to know not to write anything.
-            throw kotlinx.coroutines.CancellationException("download cancelled")
-        }
-
-        return DownloadOutcome(
-            failedPages = failed.toList(),
-            unreachable = consecutiveFailures.get() >= UNREACHABLE_THRESHOLD,
-            completedPages = completed.get(),
-            totalPageBytes = downloadedBytes.get(),
-        )
-    }
-
-    /** What a run managed to fetch, and whether it was cut short. */
-    private data class DownloadOutcome(
-        val failedPages: List<Int>,
-        /** True when the run was abandoned because nothing could be reached. */
-        val unreachable: Boolean,
-        /** Total valid pages present on disk after this run (prior + newly downloaded). */
-        val completedPages: Int,
-        /** Total bytes across all valid page files on disk for this gallery. */
-        val totalPageBytes: Long,
+        },
     )
-
-    /** Thrown to cancel the remaining pages once the server is known to be down. */
-    private class ServerUnreachable : Exception()
 
     /**
      * Fetches one page, retrying a few times before giving up.
@@ -539,31 +441,41 @@ class MangaDownloadWorker @AssistedInject constructor(
                     // directory holding one or two pages and no metadata.
                     if (isStopped) throw Cancelled()
 
-                    if (!temp.renameTo(target)) {
-                        temp.copyTo(target, overwrite = true)
-                        temp.delete()
-                    }
-                    writtenBytes = target.length()
+                    writtenBytes = commitDownloadedFile(temp, target)
                 } finally {
                     if (temp.exists()) temp.delete()
                 }
                 return writtenBytes
+            } catch (e: HttpStatusException) {
+                Log.d(TAG, "page ${page.number} attempt $attempt failed: ${e.message}")
+                val delayMs = downloadRetryDelayMs(
+                    error = e,
+                    attempt = attempt,
+                    baseBackoffMs = BACKOFF_MS,
+                    rateLimitBackoffMs = RATE_LIMIT_BACKOFF_MS,
+                    maxRetryAfterMs = MAX_RETRY_AFTER_MS,
+                ) ?: return -1L
+                if (attempt < PAGE_ATTEMPTS - 1) {
+                    if (isStopped) throw Cancelled()
+                    delay(delayMs)
+                    if (isStopped) throw Cancelled()
+                }
             } catch (e: IOException) {
-                val rateLimited = e.message?.contains("429") == true
+                // Non-HTTP I/O failures do not carry a status code or Retry-After header.
                 Log.d(TAG, "page ${page.number} attempt $attempt failed: ${e.message}")
 
                 // A connection that never opened will not open on a second try.
                 // Return immediately without burning the remaining page retries so
                 // the caller's consecutive-failure count reaches its threshold in
                 // seconds; the retry loop below handles non-connectivity IOExceptions
-                // (429, transient 5xx/stream errors, or local file I/O failures).
+                // (transient stream errors or local file I/O failures).
                 if (e.isConnectivityFailure()) return -1L
 
-                // A 429 means "slow down", not "this page is gone", so back off
-                // and try again rather than spending an attempt budget on it.
+                // Transient non-connectivity I/O failures back off linearly before retrying.
+                // HTTP 429/5xx are handled above in catch (e: HttpStatusException).
                 if (attempt < PAGE_ATTEMPTS - 1) {
                     if (isStopped) throw Cancelled()
-                    delay(if (rateLimited) RATE_LIMIT_BACKOFF_MS else BACKOFF_MS * (attempt + 1))
+                    delay(BACKOFF_MS * (attempt + 1))
                     if (isStopped) throw Cancelled()
                 }
             }
@@ -579,9 +491,14 @@ class MangaDownloadWorker @AssistedInject constructor(
         // has gone away would spend half an hour discovering that, whereas with a
         // short connect timeout the whole gallery gives up in seconds.
         downloadClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code} for $url")
+            if (!response.isSuccessful) throw HttpStatusException(code = response.code, retryAfterMs = parseRetryAfterMillis(response.header("Retry-After")), message = "HTTP ${response.code} for $url")
             val body = response.body
-            destination.outputStream().use { out -> body.byteStream().copyTo(out) }
+            writeValidatedStream(
+                input = body.byteStream(),
+                destination = destination,
+                contentLength = body.contentLength(),
+                url = url,
+            )
         }
     }
 
@@ -752,6 +669,9 @@ class MangaDownloadWorker @AssistedInject constructor(
         /** Wait before retrying after a `429`, which asks for more patience. */
         private const val RATE_LIMIT_BACKOFF_MS = 3_000L
 
+        /** Upper cap on a server-supplied `Retry-After` delay before giving up on a page. */
+        private const val MAX_RETRY_AFTER_MS = 60_000L
+
         /**
          * Shortest gap between two progress writes to WorkManager.
          *
@@ -777,6 +697,98 @@ class MangaDownloadWorker @AssistedInject constructor(
 
         private const val TAG = "MangaDownload"
     }
+}
+
+/**
+ * Moves a fully downloaded [temp] file into [target]. When `renameTo` fails
+ * (for example across filesystems), falls back to `copyTo` and removes any
+ * partial [target] on failure before cleaning up [temp].
+ */
+internal fun commitDownloadedFile(
+    temp: File,
+    target: File,
+    rename: (from: File, to: File) -> Boolean = { from, to -> from.renameTo(to) },
+    copy: (from: File, to: File) -> File = { from, to -> from.copyTo(to, overwrite = true) },
+): Long {
+    if (rename(temp, target)) {
+        return target.length()
+    }
+    val expectedBytes = temp.length()
+    try {
+        copy(temp, target)
+        val actualBytes = target.length()
+        if (actualBytes != expectedBytes) {
+            if (target.exists()) target.delete()
+            throw IOException(
+                "Incomplete copy to ${target.name}: expected $expectedBytes bytes, got $actualBytes",
+            )
+        }
+        return actualBytes
+    } catch (e: IOException) {
+        if (target.exists()) target.delete()
+        throw e
+    } finally {
+        if (temp.exists()) temp.delete()
+    }
+}
+
+/**
+ * Streams an HTTP response body into [destination], rejecting empty or truncated
+ * payloads and deleting any partial file before rethrowing.
+ */
+internal fun writeValidatedStream(
+    input: InputStream,
+    destination: File,
+    contentLength: Long,
+    url: String,
+): Long {
+    val written = try {
+        destination.outputStream().use { out -> input.copyTo(out) }
+    } catch (e: IOException) {
+        if (destination.exists()) destination.delete()
+        throw e
+    }
+    if (written <= 0L) {
+        if (destination.exists()) destination.delete()
+        throw IOException("Empty response body for $url")
+    }
+    if (contentLength > 0L && written != contentLength) {
+        if (destination.exists()) destination.delete()
+        throw IOException(
+            "Incomplete response body for $url: expected $contentLength bytes, got $written",
+        )
+    }
+    return written
+}
+
+internal class HttpStatusException(
+    val code: Int,
+    val retryAfterMs: Long? = null,
+    override val message: String = "HTTP $code",
+) : IOException(message)
+
+/**
+ * Computes the retry delay for an HTTP status failure, or null when the page
+ * should not be retried (non-429 4xx responses, or a `Retry-After` exceeding
+ * [maxRetryAfterMs]).
+ */
+internal fun downloadRetryDelayMs(
+    error: HttpStatusException,
+    attempt: Int,
+    baseBackoffMs: Long,
+    rateLimitBackoffMs: Long,
+    maxRetryAfterMs: Long,
+): Long? = when {
+    error.code == 429 -> {
+        val retryAfter = error.retryAfterMs
+        when {
+            retryAfter == null -> rateLimitBackoffMs
+            retryAfter > maxRetryAfterMs -> null
+            else -> retryAfter.coerceAtLeast(0L)
+        }
+    }
+    error.code in 500..599 -> baseBackoffMs * (attempt + 1)
+    else -> null
 }
 
 /** Bytes on disk for one gallery, used when writing the metadata. */
@@ -818,4 +830,136 @@ internal fun Throwable.isConnectivityFailure(): Boolean = when (this) {
         cause?.isConnectivityFailure() ?: true
 
     else -> cause?.let { it != this && it.isConnectivityFailure() } ?: false
+}
+
+private const val DOWNLOAD_LOG_TAG = "MangaDownload"
+
+/**
+ * Thrown to stop the run when the request has been cancelled.
+ *
+ * Distinct from [ServerUnreachable]: this propagates out of `doWork` as a
+ * cancellation rather than being swallowed, and nothing is written on the way
+ * out -- the folder is being removed by whoever cancelled.
+ */
+private class Cancelled : Exception()
+
+/** Thrown to cancel the remaining pages once the server is known to be down. */
+private class ServerUnreachable : Exception()
+
+/** What a run managed to fetch, and whether it was cut short. */
+internal data class DownloadOutcome(
+    val failedPages: List<Int>,
+    /** True when the run was abandoned because nothing could be reached. */
+    val unreachable: Boolean,
+    /** Total valid pages present on disk after this run (prior + newly downloaded). */
+    val completedPages: Int,
+    /** Total bytes across all valid page files on disk for this gallery. */
+    val totalPageBytes: Long,
+)
+
+/**
+ * Executes the bounded worker pool for [pages], aborting remaining work once
+ * [unreachableThreshold] consecutive failures occur. Uses a monotonic
+ * [AtomicBoolean] so a late in-flight success resetting `consecutiveFailures`
+ * cannot clear the unreachable abort flag.
+ */
+internal suspend fun runDownloadAll(
+    pages: List<GalleryPage>,
+    initialPresentPages: Int,
+    initialPageBytes: Long,
+    unreachableThreshold: Int,
+    maxConcurrentPages: Int,
+    isStopped: () -> Boolean,
+    acquireRate: suspend () -> Unit,
+    withPermit: suspend (block: suspend () -> Unit) -> Unit,
+    fetchPage: suspend (GalleryPage) -> Long,
+    onProgress: suspend (completedPages: Int) -> Unit = {},
+): DownloadOutcome {
+    val failed = ConcurrentLinkedQueue<Int>()
+    val abortedAsUnreachable = AtomicBoolean(false)
+    val consecutiveFailures = AtomicInteger(0)
+
+    // How many pages and bytes are on disk, tracked in memory as the run proceeds
+    // so writing metadata at completion or failure does not re-walk the directory.
+    val completed = AtomicInteger(initialPresentPages)
+    val downloadedBytes = AtomicLong(initialPageBytes)
+
+    val queue = Channel<GalleryPage>(capacity = Channel.UNLIMITED)
+    pages.forEach { queue.trySend(it) }
+    queue.close()
+
+    try {
+        coroutineScope {
+            // A fixed worker pool instead of one coroutine per page: a 700-page
+            // gallery used to create 700 suspended coroutines before the first
+            // page was requested. The process-wide permits still bound actual
+            // page downloads to maxConcurrentPages across every worker.
+            val workerCount = minOf(maxConcurrentPages, pages.size)
+            repeat(workerCount) {
+                launch {
+                    for (page in queue) {
+                        if (isStopped()) throw Cancelled()
+
+                        // Rate first, then acquire a concurrency slot: waiting
+                        // for the token bucket while holding a permit would
+                        // waste one of the process-wide download slots.
+                        acquireRate()
+                        if (isStopped()) throw Cancelled()
+
+                        withPermit {
+                            // Checked again after taking the semaphore: the
+                            // wait can be long on a busy run, and a cancelled
+                            // download must not still issue the request.
+                            if (isStopped()) throw Cancelled()
+
+                            val writtenBytes = fetchPage(page)
+                            if (writtenBytes < 0L) {
+                                failed += page.number
+                                val streak = consecutiveFailures.incrementAndGet()
+                                Log.d(
+                                    DOWNLOAD_LOG_TAG,
+                                    "page ${page.number} failed ($streak in a row)",
+                                )
+                                if (streak >= unreachableThreshold) {
+                                    abortedAsUnreachable.set(true)
+                                    Log.w(
+                                        DOWNLOAD_LOG_TAG,
+                                        "$streak consecutive failures — server looks " +
+                                            "unreachable, abandoning the remaining pages",
+                                    )
+                                    throw ServerUnreachable()
+                                }
+                            } else if (writtenBytes > 0L) {
+                                // Anything that worked proves the route is alive.
+                                consecutiveFailures.set(0)
+                                downloadedBytes.addAndGet(writtenBytes)
+
+                                // Publish the running count for the downloads
+                                // screen. Two coroutines can finish at once (the
+                                // semaphore allows it), so the increment is atomic
+                                // and the value read back is whatever the last one
+                                // left -- monotonic, never a step backwards.
+                                val done = completed.incrementAndGet()
+                                onProgress(done)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } catch (_: ServerUnreachable) {
+        // Expected: the guard fired and cancelled the remaining work. The
+        // pages that were in flight are simply part of the missing set.
+    } catch (_: Cancelled) {
+        // Expected: the request was cancelled. This one rethrows rather than
+        // being swallowed -- `doWork` has to know not to write anything.
+        throw kotlinx.coroutines.CancellationException("download cancelled")
+    }
+
+    return DownloadOutcome(
+        failedPages = failed.toList(),
+        unreachable = abortedAsUnreachable.get(),
+        completedPages = completed.get(),
+        totalPageBytes = downloadedBytes.get(),
+    )
 }

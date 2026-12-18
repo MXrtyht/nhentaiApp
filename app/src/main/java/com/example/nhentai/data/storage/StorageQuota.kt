@@ -113,6 +113,12 @@ class StorageQuota @Inject constructor(
             return@withContext QuotaCheck.Allowed(before, limit)
         }
 
+        // Clearing the cache cannot bring usage back within the limit when downloads
+        // alone already exceed it; avoid wiping thumbnails only to return Exceeded.
+        if (before.downloadsBytes > limit.bytes) {
+            return@withContext QuotaCheck.Exceeded(before, limit)
+        }
+
         // Over the limit, and the cache is the only part that is free to lose.
         if (before.imageCacheBytes > 0) {
             Log.i(

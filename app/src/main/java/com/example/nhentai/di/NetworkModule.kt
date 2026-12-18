@@ -19,7 +19,9 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import okhttp3.Call
 import okhttp3.ConnectionPool
+import okhttp3.EventListener
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -140,7 +142,29 @@ object NetworkModule {
         // rather than once: a user can sign in or out while the app is running.
         val isAuthenticated: () -> Boolean = { tokenProvider.hasToken() }
 
+        val rateLimitInterceptor = RateLimitInterceptor(
+            isAuthenticated = isAuthenticated,
+            onThrottled = { path, waitedMs ->
+                Log.d("RateLimit", "throttled $path for ${waitedMs}ms")
+            },
+        )
+        // Compose both listener factories so setting the rate limiter's listener
+        // does not replace RetryBackoffInterceptor's cancellation hook from baseClient.
+        val baseListenerFactory = baseClient.eventListenerFactory
+        val rateLimitListenerFactory = rateLimitInterceptor.eventListenerFactory
+        val compositeEventListenerFactory = EventListener.Factory { call ->
+            val baseListener = baseListenerFactory.create(call)
+            val rateLimitListener = rateLimitListenerFactory.create(call)
+            object : EventListener() {
+                override fun canceled(call: Call) {
+                    baseListener.canceled(call)
+                    rateLimitListener.canceled(call)
+                }
+            }
+        }
+
         return baseClient.newBuilder()
+            .eventListenerFactory(compositeEventListenerFactory)
             // Outermost: attach headers once, before anything can retry. A retry
             // re-runs the inner chain, so without this ordering each attempt would
             // re-derive headers and the retried request would look unauthenticated.
@@ -177,14 +201,7 @@ object NetworkModule {
             )
             // Paces requests so the per-route budgets are respected before the
             // server has to reject anything.
-            .addInterceptor(
-                RateLimitInterceptor(
-                    isAuthenticated = isAuthenticated,
-                    onThrottled = { path, waitedMs ->
-                        Log.d("RateLimit", "throttled $path for ${waitedMs}ms")
-                    },
-                ),
-            )
+            .addInterceptor(rateLimitInterceptor)
             // Innermost of the three: retries the actual network call with
             // backoff, including honouring `Retry-After` on 429.
             .addInterceptor(retryBackoffInterceptor)

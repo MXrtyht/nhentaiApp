@@ -33,6 +33,16 @@ fun localProperty(key: String, fallback: String): String =
         .replace("\"", "\\\"")
 
 /**
+ * Signing values may come from `-P<key>`, the process environment (CI secrets), or
+ * local.properties. Environment support lets a release workflow supply the keystore
+ * without writing passwords into the workspace.
+ */
+fun signingProperty(key: String): String? =
+    providers.gradleProperty(key).orNull
+        ?: providers.environmentVariable(key).orNull
+        ?: localProperties.getProperty(key)
+
+/**
  * The signing material, read the same way.
  *
  * The keystore itself and its passwords are git-ignored -- a released APK is signed
@@ -44,10 +54,10 @@ fun localProperty(key: String, fallback: String): String =
  * failing: a contributor without the key can still `assembleRelease` to check that
  * the build works, they just cannot install the result.
  */
-val releaseStoreFile: String? = localProperties.getProperty("RELEASE_STORE_FILE")
-val releaseStorePassword: String? = localProperties.getProperty("RELEASE_STORE_PASSWORD")
-val releaseKeyAlias: String? = localProperties.getProperty("RELEASE_KEY_ALIAS")
-val releaseKeyPassword: String? = localProperties.getProperty("RELEASE_KEY_PASSWORD")
+val releaseStoreFile: String? = signingProperty("RELEASE_STORE_FILE")
+val releaseStorePassword: String? = signingProperty("RELEASE_STORE_PASSWORD")
+val releaseKeyAlias: String? = signingProperty("RELEASE_KEY_ALIAS")
+val releaseKeyPassword: String? = signingProperty("RELEASE_KEY_PASSWORD")
 val hasReleaseSigning =
     releaseStoreFile != null && releaseStorePassword != null &&
         releaseKeyAlias != null && releaseKeyPassword != null
@@ -60,8 +70,8 @@ android {
         applicationId = "com.example.nhentai"
         minSdk = 26
         targetSdk = 37
-        versionCode = 20
-        versionName = "1.5.1"
+        versionCode = 21
+        versionName = "1.5.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

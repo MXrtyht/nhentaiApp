@@ -73,6 +73,8 @@ RELEASE_KEY_PASSWORD=...
 
 > Release builds enable `isMinifyEnabled` and `isShrinkResources`; `proguard-rules.pro` keeps the reflective entry points required by Retrofit, kotlinx.serialization, WorkManager and the Turnstile `@JavascriptInterface` bridge.
 
+> GitHub Actions release pipeline: `.github/workflows/release-manifest.yml` builds and uploads the signed `app-release.apk` when a GitHub Release is published; publishing or editing a Release regenerates and uploads `update.json`. The repository must define these secrets: `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`.
+
 ---
 
 ## 🏗️ Architecture & Key Design

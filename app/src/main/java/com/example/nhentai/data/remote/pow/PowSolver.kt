@@ -52,27 +52,28 @@ class PowSolver @Inject constructor() {
                 "difficulty $difficulty outside supported range"
             }
 
-            // A password hash needs a fresh digest per thread or per solve; reuse
-            // it across iterations because MessageDigest is stateful but reset()
-            // is cheaper than allocating.
+            // Reuse the digest and byte buffers across iterations so the hot loop
+            // performs zero per-attempt String or ByteArray allocations.
             val digest = MessageDigest.getInstance("SHA-256")
             val prefix = challenge.toByteArray(Charsets.UTF_8)
+            val nonceBuffer = ByteArray(MAX_NONCE_BYTES)
+            val hashBuffer = ByteArray(digest.digestLength)
             val startedAt = System.nanoTime()
 
             var nonce = 0L
             while (nonce < MAX_ATTEMPTS) {
-                // Reuse the buffer: hashing is the hot loop and allocating an
-                // array per attempt would dominate the cost.
-                digest.reset()
+                val nonceOffset = writeAsciiLong(nonce, nonceBuffer)
                 digest.update(prefix)
-                digest.update(nonce.toString().toByteArray(Charsets.UTF_8))
-                val hash = digest.digest()
+                digest.update(nonceBuffer, nonceOffset, nonceBuffer.size - nonceOffset)
+                // digest(buf, offset, len) writes into the reused buffer and resets the digest.
+                digest.digest(hashBuffer, 0, hashBuffer.size)
 
-                if (hasLeadingZeroBits(hash, difficulty)) {
+                if (hasLeadingZeroBits(hashBuffer, difficulty)) {
                     val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
-                    Log.d(TAG, "solved difficulty=$difficulty nonce=$nonce in ${elapsedMs}ms")
+                    val nonceText = nonce.toString()
+                    Log.d(TAG, "solved difficulty=$difficulty nonce=$nonceText in ${elapsedMs}ms")
                     return@withContext PowSolution(
-                        nonce = nonce.toString(),
+                        nonce = nonceText,
                         attempts = nonce + 1,
                         elapsedMillis = elapsedMs,
                     )
@@ -88,9 +89,7 @@ class PowSolver @Inject constructor() {
         }
 
     /**
-     * True when the first [bits] bits of [hash] are all zero.
-     *
-     * Kept separate and free of Android types so it can be unit-tested against
+     * Helpers kept free of Android types so they can be unit-tested against
      * known vectors.
      */
     companion object {
@@ -110,6 +109,25 @@ class PowSolver @Inject constructor() {
             val mask = (0xFF shl (8 - remainingBits)) and 0xFF
             return (hash[wholeBytes].toInt() and mask) == 0
         }
+
+        /**
+         * Encodes non-negative [value] as ASCII decimal bytes at the end of [buffer]
+         * and returns the start offset (`buffer.size - offset` is the byte length).
+         */
+        internal fun writeAsciiLong(value: Long, buffer: ByteArray): Int {
+            require(value >= 0L) { "value must be non-negative: $value" }
+            var remaining = value
+            var index = buffer.size
+            do {
+                index--
+                buffer[index] = ('0'.code + (remaining % 10L).toInt()).toByte()
+                remaining /= 10L
+            } while (remaining > 0L)
+            return index
+        }
+
+        /** Max digits in a signed 64-bit decimal Long (19) with 1 byte spare. */
+        private const val MAX_NONCE_BYTES = 20
 
         /**
          * Ceiling on a single solve.

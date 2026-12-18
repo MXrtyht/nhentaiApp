@@ -2,6 +2,9 @@ package com.example.nhentai.data.preferences
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import com.example.nhentai.data.local.download.DownloadMeta
 import com.example.nhentai.data.local.download.DownloadMetaStore
 import com.example.nhentai.data.local.download.DownloadPaths
@@ -10,20 +13,46 @@ import com.example.nhentai.data.storage.StorageQuota
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 class StoragePreferencesSnapshotTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
+
+    private class ScriptedDataStore(
+        initial: Preferences = emptyPreferences(),
+    ) : DataStore<Preferences> {
+        private val state = MutableStateFlow(initial)
+        override val data: Flow<Preferences> = state
+
+        var failWith: Throwable? = null
+        var afterTransform: (() -> Unit)? = null
+
+        override suspend fun updateData(
+            transform: suspend (t: Preferences) -> Preferences,
+        ): Preferences {
+            val updated = transform(state.value)
+            afterTransform?.invoke()
+            failWith?.let { throw it }
+            state.value = updated
+            return updated
+        }
+    }
 
     private class FakeSharedPreferences : SharedPreferences {
         private val values = mutableMapOf<String, Any?>()
@@ -104,6 +133,73 @@ class StoragePreferencesSnapshotTest {
     }
 
     @Test
+    fun `setLimit keeps cachedLimit and persisted snapshot unchanged when DataStore write throws IOException`() = runTest {
+        val sharedPrefs = FakeSharedPreferences()
+        val dataStore = ScriptedDataStore()
+        val prefs = StoragePreferences(dataStore, sharedPrefs)
+
+        prefs.setLimit(StorageLimit.GB1)
+        assertEquals(StorageLimit.GB1, prefs.cachedLimit())
+
+        val failure = IOException("disk full")
+        dataStore.failWith = failure
+
+        var thrown: IOException? = null
+        try {
+            prefs.setLimit(StorageLimit.GB6)
+            fail("Expected IOException to propagate")
+        } catch (e: IOException) {
+            thrown = e
+        }
+
+        assertSame(failure, thrown)
+        assertEquals(StorageLimit.GB1, prefs.cachedLimit())
+        assertEquals(StorageLimit.GB1, StoragePreferences(dataStore, sharedPrefs).cachedLimit())
+        assertEquals(StorageLimit.GB1, prefs.currentLimit())
+    }
+
+    @Test
+    fun `setLimit keeps cachedLimit and persisted snapshot unchanged when DataStore write is cancelled`() = runTest {
+        val sharedPrefs = FakeSharedPreferences()
+        val dataStore = ScriptedDataStore()
+        val prefs = StoragePreferences(dataStore, sharedPrefs)
+
+        prefs.setLimit(StorageLimit.GB1)
+        val cancellation = CancellationException("write cancelled")
+        dataStore.failWith = cancellation
+
+        var thrown: CancellationException? = null
+        try {
+            prefs.setLimit(StorageLimit.GB10)
+            fail("Expected CancellationException to propagate")
+        } catch (e: CancellationException) {
+            thrown = e
+        }
+
+        assertSame(cancellation, thrown)
+        assertEquals(StorageLimit.GB1, prefs.cachedLimit())
+        assertEquals(StorageLimit.GB1, StoragePreferences(dataStore, sharedPrefs).cachedLimit())
+        assertEquals(StorageLimit.GB1, prefs.currentLimit())
+    }
+
+    @Test
+    fun `setLimit updates cachedLimit only after DataStore edit commits`() = runTest {
+        val sharedPrefs = FakeSharedPreferences()
+        val dataStore = ScriptedDataStore()
+        val prefs = StoragePreferences(dataStore, sharedPrefs)
+
+        prefs.setLimit(StorageLimit.GB1)
+        var snapshotBeforeCommit: StorageLimit? = null
+        dataStore.afterTransform = { snapshotBeforeCommit = prefs.cachedLimit() }
+
+        prefs.setLimit(StorageLimit.GB6)
+
+        assertEquals(StorageLimit.GB1, snapshotBeforeCommit)
+        assertEquals(StorageLimit.GB6, prefs.cachedLimit())
+        assertEquals(StorageLimit.GB6, StoragePreferences(dataStore, sharedPrefs).cachedLimit())
+    }
+
+    @Test
     fun `StorageQuota measure refreshes cachedDownloadedBytes snapshot`() = runTest {
         val externalRoot = tempFolder.newFolder("external")
         val cacheDir = tempFolder.newFolder("cache")
@@ -167,5 +263,19 @@ class StoragePreferencesSnapshotTest {
         assertTrue(prefs.shouldPruneWork(nowMs = 1_000L, intervalMs = dayMs))
         assertFalse(prefs.shouldPruneWork(nowMs = 1_000L + dayMs - 1L, intervalMs = dayMs))
         assertTrue(prefs.shouldPruneWork(nowMs = 1_000L + dayMs, intervalMs = dayMs))
+    }
+
+    @Test
+    fun `shouldPruneWork recovers instead of stalling when clock moves backward`() {
+        val sharedPrefs = FakeSharedPreferences()
+        val prefs = StoragePreferences(contextWithPrefs(sharedPrefs))
+        val dayMs = 24L * 60L * 60L * 1000L
+
+        assertTrue(prefs.shouldPruneWork(nowMs = 10_000L, intervalMs = dayMs))
+        assertFalse(prefs.shouldPruneWork(nowMs = 10_500L, intervalMs = dayMs))
+        // Clock jumped behind lastPruned; prune must run and re-anchor timestamp.
+        assertTrue(prefs.shouldPruneWork(nowMs = 5_000L, intervalMs = dayMs))
+        assertFalse(prefs.shouldPruneWork(nowMs = 5_500L, intervalMs = dayMs))
+        assertTrue(prefs.shouldPruneWork(nowMs = 5_000L + dayMs, intervalMs = dayMs))
     }
 }

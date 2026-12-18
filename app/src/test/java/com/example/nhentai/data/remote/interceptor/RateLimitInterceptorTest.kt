@@ -9,10 +9,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Verifies that the interceptor actually paces requests rather than merely
@@ -163,5 +166,90 @@ class RateLimitInterceptorTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun `sleepOrThrow wakes immediately when canceled through eventListenerFactory`() {
+        val interceptor = RateLimitInterceptor(isAuthenticated = { false })
+        val call = OkHttpClient().newCall(request("/api/v2/search"))
+        val listener = interceptor.eventListenerFactory.create(call)
+        val caught = AtomicReference<Throwable?>()
+
+        val start = System.nanoTime()
+        val worker = Thread {
+            try {
+                interceptor.sleepOrThrow(call, 5_000L)
+            } catch (e: Throwable) {
+                caught.set(e)
+            }
+        }
+        worker.start()
+
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+        while (worker.state != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+            Thread.sleep(5)
+        }
+        call.cancel()
+        listener.canceled(call)
+        worker.join(2_000L)
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+
+        assertTrue("worker thread should exit promptly after cancel", !worker.isAlive)
+        assertTrue("expected IOException on cancel, got ${caught.get()}", caught.get() is IOException)
+        assertTrue("wait should abort well before 5s, took ${elapsedMs}ms", elapsedMs < 1_500L)
+    }
+
+    @Test
+    fun `sleepOrThrow restores interrupt flag and throws IOException`() {
+        val interceptor = RateLimitInterceptor(isAuthenticated = { false })
+        val call = OkHttpClient().newCall(request("/api/v2/search"))
+        val caught = AtomicReference<Throwable?>()
+        val interruptedAfterCatch = AtomicBoolean(false)
+
+        val start = System.nanoTime()
+        val worker = Thread {
+            try {
+                interceptor.sleepOrThrow(call, 5_000L)
+            } catch (e: Throwable) {
+                caught.set(e)
+                interruptedAfterCatch.set(Thread.currentThread().isInterrupted)
+            }
+        }
+        worker.start()
+
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+        while (worker.state != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+            Thread.sleep(5)
+        }
+        worker.interrupt()
+        worker.join(2_000L)
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+
+        assertTrue("worker thread should exit promptly after interrupt", !worker.isAlive)
+        assertTrue("expected IOException on interrupt, got ${caught.get()}", caught.get() is IOException)
+        assertTrue("thread interrupt flag must be restored", interruptedAfterCatch.get())
+        assertTrue("wait should abort well before 5s, took ${elapsedMs}ms", elapsedMs < 1_500L)
+    }
+
+    @Test
+    fun `pre-canceled call fails with IOException and does not reach network`() {
+        server.enqueue(MockResponse().setResponseCode(200))
+        val interceptor = RateLimitInterceptor(isAuthenticated = { false })
+        val client = OkHttpClient.Builder()
+            .eventListenerFactory(interceptor.eventListenerFactory)
+            .addInterceptor(interceptor)
+            .build()
+        val call = client.newCall(request("/api/v2/search"))
+        call.cancel()
+
+        val caught = try {
+            call.execute().close()
+            null
+        } catch (e: IOException) {
+            e
+        }
+
+        assertTrue("expected IOException for pre-canceled call", caught != null)
+        assertEquals(0, server.requestCount)
     }
 }

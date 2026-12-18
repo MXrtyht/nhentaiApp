@@ -1,8 +1,12 @@
 package com.example.nhentai.data.remote.interceptor
 
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.Interceptor
 import okhttp3.Response
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
@@ -58,7 +62,27 @@ internal class RateLimitInterceptor(
     /** Per-route sliding windows. Keyed by the normalised path. */
     private val windows = ConcurrentHashMap<String, SlidingWindow>()
 
+    /** Latches for in-flight waits so [EventListener.canceled] can wake them immediately. */
+    private val pendingWaits = ConcurrentHashMap<Call, CountDownLatch>()
+
+    private val cancelListener = object : EventListener() {
+        override fun canceled(call: Call) {
+            pendingWaits[call]?.countDown()
+        }
+    }
+
+    /**
+     * Wire onto the OkHttpClient (composed with any existing listener factory) so
+     * cancelling a call wakes a thread sleeping inside [awaitSlot] immediately.
+     */
+    val eventListenerFactory: EventListener.Factory = EventListener.Factory { cancelListener }
+
     override fun intercept(chain: Interceptor.Chain): Response {
+        val call = chain.call()
+        if (call.isCanceled()) {
+            throw IOException("Call cancelled while waiting for rate limit")
+        }
+
         val request = chain.request()
         val path = RateLimitRegistry.normalize(request.url.encodedPath)
         val rule = RateLimitRegistry.ruleFor(path, isAuthenticated())
@@ -66,7 +90,7 @@ internal class RateLimitInterceptor(
         // The callback is invoked *before* waiting, not after: a caller watching
         // for throttle events (a spinner, a log, a test) needs to know the wait
         // is happening while it happens, not once it is over.
-        val waited = awaitSlot(path, rule, onWaitStart = { millis ->
+        val waited = awaitSlot(call, path, rule, onWaitStart = { millis ->
             onThrottled(path, millis)
         })
         check(waited >= 0)
@@ -85,6 +109,7 @@ internal class RateLimitInterceptor(
      * @return how long the caller waited, in milliseconds.
      */
     private fun awaitSlot(
+        call: Call,
         path: String,
         rule: RateLimitRule,
         onWaitStart: (Long) -> Unit,
@@ -96,6 +121,10 @@ internal class RateLimitInterceptor(
         var notified = false
 
         while (true) {
+            if (call.isCanceled()) {
+                throw IOException("Call cancelled while waiting for rate limit")
+            }
+
             val waitMillis = window.reserve()
             if (waitMillis <= 0L) return waitedTotal
 
@@ -119,8 +148,40 @@ internal class RateLimitInterceptor(
             }
 
             val slice = waitMillis.coerceAtMost(remainingBudget)
-            Thread.sleep(slice)
+            sleepOrThrow(call, slice)
             waitedTotal += slice
+        }
+    }
+
+    /**
+     * Waits up to [delayMillis] using a latch woken by [cancelListener]. Restores
+     * the thread interrupt flag and fails fast with [IOException] on cancellation
+     * or interruption.
+     */
+    internal fun sleepOrThrow(call: Call, delayMillis: Long) {
+        if (call.isCanceled()) {
+            throw IOException("Call cancelled while waiting for rate limit")
+        }
+        if (delayMillis <= 0L) return
+
+        val latch = CountDownLatch(1)
+        pendingWaits[call] = latch
+        try {
+            // Re-check after registering to avoid missing a cancel racing with map insertion.
+            if (call.isCanceled()) {
+                throw IOException("Call cancelled while waiting for rate limit")
+            }
+            try {
+                latch.await(delayMillis, TimeUnit.MILLISECONDS)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("Interrupted while waiting for rate limit", e)
+            }
+            if (call.isCanceled()) {
+                throw IOException("Call cancelled while waiting for rate limit")
+            }
+        } finally {
+            pendingWaits.remove(call, latch)
         }
     }
 

@@ -20,6 +20,7 @@ import com.example.nhentai.domain.model.AuthState
 import com.example.nhentai.domain.model.CurrentUser
 import com.example.nhentai.domain.model.NewApiKey
 import com.example.nhentai.domain.repository.AuthRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -201,6 +202,8 @@ class AuthRepositoryImpl @Inject constructor(
 
         val solution = try {
             powSolver.solve(challenge.challenge, challenge.difficulty)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             return Result.failure(ApiException.Unknown(e))
         }
@@ -349,19 +352,17 @@ class AuthRepositoryImpl @Inject constructor(
     /**
      * Writes the tokens and the account they belong to.
      *
-     * Both, always: the two are what makes a cold start render a signed-in state
-     * without asking the server, so storing one without the other would leave the
-     * app with a credential it cannot attribute to anyone.
+     * Both, always, in a single transaction: the two are what makes a cold start
+     * render a signed-in state without asking the server, so storing one without
+     * the other would leave the app with a credential it cannot attribute to anyone.
      */
     private suspend fun persist(response: TokenResponseDto) {
-        tokenStore.save(
-            AuthTokens(
+        tokenStore.saveSession(
+            tokens = AuthTokens(
                 accessToken = response.accessToken,
                 refreshToken = response.refreshToken,
             ),
-        )
-        tokenStore.saveUser(
-            CachedUser(
+            user = CachedUser(
                 id = response.user.id,
                 username = response.user.username,
                 slug = response.user.slug,

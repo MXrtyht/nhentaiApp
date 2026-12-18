@@ -121,4 +121,38 @@ class PowSolverTest {
         // rather than hanging for an unbounded time.
         PowSolver().solve("challenge", difficulty = 99)
     }
+
+    @Test
+    fun `writeAsciiLong encodes boundary values identically to toString UTF-8`() {
+        val buffer = ByteArray(20)
+        val cases = listOf(0L, 1L, 9L, 10L, 99L, 100L, 123_456_789L, Long.MAX_VALUE)
+        cases.forEach { value ->
+            val offset = PowSolver.writeAsciiLong(value, buffer)
+            val encoded = String(buffer, offset, buffer.size - offset, Charsets.UTF_8)
+            assertEquals("mismatch for $value", value.toString(), encoded)
+        }
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `writeAsciiLong rejects negative values`() {
+        PowSolver.writeAsciiLong(-1L, ByteArray(20))
+    }
+
+    @Test
+    fun `solve matches naive SHA-256 string scan on multi-digit nonce`() = runTest {
+        val challenge = "zero-alloc-check"
+        val difficulty = 12
+        val solution = PowSolver().solve(challenge, difficulty = difficulty)
+
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        var expectedNonce = 0L
+        while (true) {
+            val hash = digest.digest((challenge + expectedNonce).toByteArray(Charsets.UTF_8))
+            if (zeroBits(hash, difficulty)) break
+            expectedNonce++
+        }
+
+        assertEquals(expectedNonce.toString(), solution.nonce)
+        assertEquals(expectedNonce + 1L, solution.attempts)
+    }
 }

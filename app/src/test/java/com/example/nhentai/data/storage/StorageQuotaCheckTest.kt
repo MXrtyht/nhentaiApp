@@ -81,4 +81,50 @@ class StorageQuotaCheckTest {
         assertEquals(0L, result.usageAfter.imageCacheBytes)
         verify(exactly = 1) { metaStore.readNow(99L) }
     }
+
+    @Test
+    fun `does not clear image cache when downloads alone already exceed limit`() = runTest {
+        val externalRoot = tmp.newFolder("external_over")
+        val cacheDir = tmp.newFolder("cache_over")
+        val context = mockk<Context>(relaxed = true) {
+            every { getExternalFilesDir(null) } returns externalRoot
+            every { this@mockk.cacheDir } returns cacheDir
+        }
+        val paths = DownloadPaths(context)
+        val galleryDir = paths.galleryDir(100L).apply { mkdirs() }
+        File(galleryDir, "001.webp").writeBytes(ByteArray(4096))
+        paths.metaFile(100L).writeText("{}")
+
+        val meta = DownloadMeta(
+            galleryId = 100L,
+            mediaId = "m100",
+            title = DownloadTitle(english = "G100", pretty = "G100"),
+            pageCount = 10,
+            downloadedPages = 10,
+            totalBytes = 1_100L * 1024 * 1024,
+            completedAtEpochSeconds = 1_700_000_000L,
+        )
+        val metaStore = mockk<DownloadMetaStore>()
+        every { metaStore.readNow(100L) } returns meta
+
+        var cacheSize = 200L * 1024 * 1024
+        val imageLoader = mockk<ImageLoader>(relaxed = true)
+        val diskCache = mockk<DiskCache>(relaxed = true)
+        every { imageLoader.diskCache } returns diskCache
+        every { diskCache.size } answers { cacheSize }
+        every { diskCache.clear() } answers { cacheSize = 0L }
+        SingletonImageLoader.setUnsafe(imageLoader)
+
+        val preferences = mockk<StoragePreferences>(relaxed = true)
+        coEvery { preferences.currentLimit() } returns StorageLimit.GB1
+        every { preferences.updateCachedDownloadedBytes(any()) } returns Unit
+
+        val quota = StorageQuota(context, paths, preferences, metaStore)
+        val result = quota.check()
+
+        assertTrue(result is QuotaCheck.Exceeded)
+        result as QuotaCheck.Exceeded
+        assertEquals(200L * 1024 * 1024, result.usage.imageCacheBytes)
+        verify(exactly = 0) { diskCache.clear() }
+    }
 }

@@ -13,6 +13,18 @@ import kotlin.math.min
 import kotlin.random.Random
 
 /**
+ * Parses a numeric `Retry-After` delta-seconds header into milliseconds without
+ * overflowing on huge server values. Returns `Long.MAX_VALUE` when the value
+ * would overflow so callers treat it as exceeding their wait cap.
+ */
+internal fun parseRetryAfterMillis(rawHeader: String?): Long? {
+    val seconds = rawHeader?.trim()?.toLongOrNull() ?: return null
+    if (seconds <= 0L) return 0L
+    if (seconds > Long.MAX_VALUE / 1_000L) return Long.MAX_VALUE
+    return seconds * 1_000L
+}
+
+/**
  * Retries transient failures with exponential backoff.
  *
  * Two kinds of failure are worth retrying and they need different treatment:
@@ -151,11 +163,8 @@ internal class RetryBackoffInterceptor(
      * Returned unclamped so the caller can tell "wait a moment" from "come back
      * much later"; the decision to give up lives in [intercept].
      */
-    private fun Response.retryAfterMillis(): Long? {
-        val raw = header("Retry-After") ?: return null
-        val seconds = raw.trim().toLongOrNull() ?: return null
-        return (seconds * 1_000).coerceAtLeast(0)
-    }
+    private fun Response.retryAfterMillis(): Long? =
+        parseRetryAfterMillis(header("Retry-After"))
 
     private fun Request.isIdempotent(): Boolean = when (method) {
         "GET", "HEAD", "OPTIONS", "PUT", "DELETE" -> true

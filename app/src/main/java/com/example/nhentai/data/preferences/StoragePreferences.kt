@@ -57,10 +57,10 @@ enum class StorageLimit(val bytes: Long) {
         }
 
     companion object {
-        /** Matches the previous behaviour, where nothing was capped. */
+        /** Default combined cap balancing downloads and image cache headroom. */
         val Default = GB2
 
-        /** The nearest rung at or below [bytes], for interpreting a stored value. */
+        /** Returns the exact matching rung for [bytes], or [Default] if unrecognized. */
         fun fromBytes(bytes: Long): StorageLimit =
             entries.firstOrNull { it.bytes == bytes } ?: Default
     }
@@ -83,16 +83,19 @@ enum class StorageLimit(val bytes: Long) {
  * cache manages itself, the downloads do not".
  */
 @Singleton
-class StoragePreferences @Inject constructor(
-    @ApplicationContext private val context: Context,
+class StoragePreferences internal constructor(
+    private val dataStore: DataStore<Preferences>,
+    private val snapshotPrefs: SharedPreferences?,
 ) {
-
-    private val dataStore = context.storageDataStore
-
-    private val snapshotPrefs: SharedPreferences? =
-        runCatching {
+    @Inject
+    constructor(@ApplicationContext context: Context) : this(
+        dataStore = context.storageDataStore,
+        snapshotPrefs = try {
             context.getSharedPreferences(SNAPSHOT_PREFS_NAME, Context.MODE_PRIVATE)
-        }.getOrNull()
+        } catch (_: Throwable) {
+            null
+        },
+    )
 
     @Volatile
     private var cachedLimitValue: StorageLimit =
@@ -116,8 +119,9 @@ class StoragePreferences @Inject constructor(
         }
 
     suspend fun setLimit(limit: StorageLimit) {
-        syncCachedLimit(limit)
+        // Sync cached snapshot only after DataStore commits below.
         dataStore.edit { it[KEY_LIMIT_BYTES] = limit.bytes }
+        syncCachedLimit(limit)
     }
 
     /** The current limit, read once. */
@@ -179,7 +183,7 @@ class StoragePreferences @Inject constructor(
         intervalMs: Long = WORK_PRUNE_INTERVAL_MS,
     ): Boolean {
         val lastPruned = snapshotPrefs?.getLong(KEY_LAST_WORK_PRUNE_MS, 0L) ?: 0L
-        if (lastPruned > 0L && nowMs - lastPruned < intervalMs) return false
+        if (lastPruned > 0L && nowMs >= lastPruned && nowMs - lastPruned < intervalMs) return false
         snapshotPrefs?.edit()
             ?.putLong(KEY_LAST_WORK_PRUNE_MS, nowMs)
             ?.apply()

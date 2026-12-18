@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.nhentai.domain.model.GalleryPage
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -37,7 +38,7 @@ class DownloadPaths @Inject constructor(
 
     /** Root of every downloaded gallery. */
     val root: File
-        get() = File(context.getExternalFilesDir(null), ROOT_DIR_NAME)
+        get() = File(context.getExternalFilesDir(null) ?: context.filesDir, ROOT_DIR_NAME)
 
     /** Directory holding one gallery's pages. */
     fun galleryDir(galleryId: Long): File = File(root, galleryId.toString())
@@ -71,7 +72,7 @@ class DownloadPaths @Inject constructor(
      * whose contents Coil then refuses to decode from disk.
      */
     fun pageFileName(page: GalleryPage): String =
-        "%03d.%s".format(page.number, extensionOf(page))
+        String.format(Locale.ROOT, "%03d.%s", page.number, extensionOf(page))
 
     /**
      * Every page file present for [galleryId], keyed by page number.
@@ -110,8 +111,9 @@ class DownloadPaths @Inject constructor(
         // Strip any query string before taking the extension: some CDN URLs carry
         // one, and `150.webp?token=x` would otherwise yield `webp?token=x`.
         val path = page.imageUrl.substringBefore('?').substringBefore('#')
-        val extension = path.substringAfterLast('.', MISSING_EXTENSION)
-        return extension.takeIf { it.isNotBlank() && it.length <= MAX_EXTENSION_LENGTH }
+        val fileName = path.substringAfterLast('/')
+        val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return extension.takeIf { it.isNotEmpty() && it.length <= MAX_EXTENSION_LENGTH && it.all { ch -> ch in 'a'..'z' || ch in '0'..'9' } }
             ?: MISSING_EXTENSION
     }
 
