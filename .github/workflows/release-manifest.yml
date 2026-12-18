@@ -69,6 +69,9 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.tag }}
 
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
