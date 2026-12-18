@@ -89,6 +89,9 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          # Gradle 9.3.1's wrapper jar is newer than this action's validation list.
+          validate-wrappers: false
 
       - name: Decode release keystore
         env:
