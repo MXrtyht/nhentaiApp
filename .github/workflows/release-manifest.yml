@@ -2,7 +2,7 @@ name: Publish Release APK and Update Manifest
 
 on:
   release:
-    types: [published, released, edited]
+    types: [published, edited]
   workflow_dispatch:
     inputs:
       tag:
@@ -54,12 +54,15 @@ jobs:
     if: >
       github.event_name == 'workflow_dispatch' ||
       (
-        (github.event.action == 'published' || github.event.action == 'released') &&
+        github.event.action == 'published' &&
         !github.event.release.draft &&
         !github.event.release.prerelease
       )
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Check out release tag
         uses: actions/checkout@v4
@@ -73,14 +76,16 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK packages
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;36.0.0"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager" ]; then
+            sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort | tail -n 1)
+          fi
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" "platform-tools" "platforms;android-37.0" "build-tools;36.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
