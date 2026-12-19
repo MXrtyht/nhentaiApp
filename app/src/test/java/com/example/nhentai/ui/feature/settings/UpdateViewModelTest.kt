@@ -48,6 +48,47 @@ class UpdateViewModelTest {
         override suspend fun clearDownloadedInstaller() = Unit
     }
 
+    @Test
+    fun `InstallerLaunchFailed emits Install phase state and banner`() =
+        runTest(dispatcherRule.testDispatcher) {
+            val update = UpdateInfo(
+                versionName = "1.5.0",
+                downloadUrl = "https://example.invalid/app.apk",
+                sizeBytes = 1024L,
+                notes = "",
+            )
+            val repo = FakeUpdateRepository().apply {
+                checkResult = Result.success(update)
+                downloadFlow = {
+                    flow {
+                        emit(InstallProgress.Downloading(1f))
+                        emit(InstallProgress.InstallerLaunchFailed)
+                    }
+                }
+            }
+            val viewModel = createViewModel(repo)
+            val messages = mutableListOf<UpdateMessage>()
+            val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                viewModel.effects.collect { messages += it }
+            }
+
+            viewModel.checkForUpdate()
+            advanceUntilIdle()
+
+            viewModel.downloadAndInstall()
+            advanceUntilIdle()
+
+            assertEquals(
+                UpdateState.Failed(
+                    error = UpdateError.InstallerUnavailable,
+                    phase = UpdateFailurePhase.Install,
+                ),
+                viewModel.uiState.value,
+            )
+            assertEquals(listOf(UpdateMessage.InstallerLaunchFailed), messages)
+            collector.cancel()
+        }
+
     private fun createViewModel(repository: UpdateRepository): UpdateViewModel {
         val pm = mockk<PackageManager> {
             every { canRequestPackageInstalls() } returns true

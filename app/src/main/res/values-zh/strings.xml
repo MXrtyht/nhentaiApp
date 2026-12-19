@@ -215,6 +215,7 @@
     <string name="settings_update_permission_declined">已取消检查更新 — 本应用需要安装权限。</string>
     <string name="settings_update_failed">检查更新失败</string>
     <string name="settings_update_download_failed">下载更新失败</string>
+    <string name="settings_update_install_failed">无法打开安装程序</string>
     <string name="settings_update_banner_check_failed">检查更新失败：%1$s</string>
     <string name="settings_update_banner_download_failed">下载更新失败：%1$s</string>
     <string name="settings_update_wait_seconds">%1$d 秒</string>
@@ -230,6 +231,7 @@
     <string name="settings_update_err_server">GitHub 服务器异常（HTTP %1$d），请稍后再试</string>
     <string name="settings_update_err_invalid_response">GitHub 返回内容异常，请检查代理或网络认证页</string>
     <string name="settings_update_err_storage">无法保存安装包，请检查设备剩余存储空间</string>
+    <string name="settings_update_err_installer_unavailable">此设备上没有可打开安装包的应用或安装被拒绝</string>
     <string name="settings_update_err_generic">发生未知错误，请稍后重试</string>
     <string name="settings_update_dialog_title">更新到 %1$s？</string>
     <string name="settings_update_dialog_body">只有确认后才会开始下载，下载完成后会自动打开安装界面。</string>

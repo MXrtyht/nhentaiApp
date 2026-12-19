@@ -48,14 +48,12 @@ class DownloadMetaStore @Inject constructor(
             }
 
             val temp = paths.metaTempFile(meta.galleryId)
-            temp.writeText(json.encodeToString(meta))
-
-            val target = paths.metaFile(meta.galleryId)
-            if (!temp.renameTo(target)) {
-                // Some filesystems refuse to rename onto an existing file; remove
-                // first so the replace still happens in one step.
-                target.delete()
-                if (!temp.renameTo(target)) error("could not replace ${target.absolutePath}")
+            try {
+                temp.writeText(json.encodeToString(meta))
+                val target = paths.metaFile(meta.galleryId)
+                replaceFileWithBackup(temp, target)
+            } finally {
+                if (temp.exists()) runCatching { temp.delete() }
             }
         }.onFailure { Log.w(TAG, "could not write meta for ${meta.galleryId}", it) }
     }
@@ -66,23 +64,54 @@ class DownloadMetaStore @Inject constructor(
      * Callers that already walk the folder tree per gallery use this so the reads
      * do not bounce dispatchers once per entry.
      */
-    internal fun readBlocking(galleryId: Long): DownloadMeta? {
+    internal fun readNow(galleryId: Long): DownloadMeta? {
         val file = paths.metaFile(galleryId)
         if (!file.exists()) return null
         return runCatching { json.decodeFromString<DownloadMeta>(file.readText()) }
             .getOrNull()
     }
 
-    /**
-     * Same as [readBlocking] under a name that says "no suspension".
-     *
-     * Callers inside a `Dispatchers.IO` block use this so the absence of a
-     * coroutine hop is visible at the call site rather than implied.
-     */
-    internal fun readNow(galleryId: Long): DownloadMeta? = readBlocking(galleryId)
-
     private companion object {
         const val TAG = "DownloadMetaStore"
+    }
+}
+
+/**
+ * Replaces [target] with [temp]. Tries a direct rename first; on filesystems
+ * that refuse renaming over an existing file, moves [target] to a sibling
+ * `.bak` file and restores it if moving [temp] into place fails.
+ */
+internal fun replaceFileWithBackup(
+    temp: File,
+    target: File,
+    rename: (from: File, to: File) -> Boolean = { from, to -> from.renameTo(to) },
+) {
+    if (target.isDirectory) {
+        error("cannot replace directory ${target.absolutePath}")
+    }
+    if (rename(temp, target)) return
+
+    val backup = if (target.exists()) {
+        File(target.parentFile, "${temp.name}.bak").also { bak ->
+            if (bak.exists()) bak.delete()
+            if (!rename(target, bak)) {
+                error("could not move existing ${target.absolutePath} aside")
+            }
+        }
+    } else {
+        null
+    }
+
+    if (rename(temp, target)) {
+        backup?.delete()
+    } else {
+        if (backup != null && !rename(backup, target)) {
+            Log.w(
+                "DownloadMetaStore",
+                "could not restore backup ${backup.absolutePath} to ${target.absolutePath}",
+            )
+        }
+        error("could not replace ${target.absolutePath}")
     }
 }
 

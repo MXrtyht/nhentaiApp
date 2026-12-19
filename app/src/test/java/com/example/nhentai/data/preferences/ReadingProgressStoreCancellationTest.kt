@@ -6,12 +6,14 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -20,10 +22,12 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Pins what cancelling a scope does to a `dataStore.edit` that was launched from it.
@@ -72,7 +76,15 @@ class ReadingProgressStoreCancellationTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private val testScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val uncaughtExceptions = CopyOnWriteArrayList<Throwable>()
+
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        uncaughtExceptions.add(throwable)
+    }
+
+    private val createdScopes = mutableListOf<CoroutineScope>()
+
+    private val testScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     /** Backs the store: DataStore must outlive the scope that launches the writes. */
     private val dataStore: DataStore<Preferences> by lazy {
@@ -81,9 +93,26 @@ class ReadingProgressStoreCancellationTest {
         }
     }
 
+    /** Tracks writer scopes so every background failure stays inside this test class. */
+    private fun newWriterScope(): CoroutineScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler).also {
+            createdScopes.add(it)
+        }
+
     @After
-    fun tearDown() {
-        tempFolder.delete()
+    fun tearDown() = runBlocking {
+        try {
+            // Drain writer scopes before stopping DataStore's own scope and deleting files.
+            createdScopes.forEach { it.coroutineContext[Job]?.cancelAndJoin() }
+            testScope.coroutineContext[Job]?.cancelAndJoin()
+        } finally {
+            tempFolder.delete()
+        }
+        assertTrue(
+            "Unexpected uncaught coroutine exceptions:\n" +
+                uncaughtExceptions.joinToString("\n") { it.stackTraceToString() },
+            uncaughtExceptions.isEmpty(),
+        )
     }
 
     private suspend fun read(): Map<String, String> =
@@ -94,10 +123,10 @@ class ReadingProgressStoreCancellationTest {
         dataStore.edit { prefs -> prefs[stringPreferencesKey("$KEY$id")] = value }
     }
 
-    /** Polls until [value] is stored for [id], so the write is known to be in flight. */
+    /** Waits until [value] is emitted for [id], avoiding repeated polling reads during writes. */
     private suspend fun awaitStored(id: Long, value: String) = withTimeout(TIMEOUT_MS) {
-        while (read()["$id"] != value) {
-            delay(POLL_MS)
+        dataStore.data.first { prefs ->
+            prefs[stringPreferencesKey("$KEY$id")] == value
         }
     }
 
@@ -107,7 +136,7 @@ class ReadingProgressStoreCancellationTest {
         // coroutine is created, dispatched, and cancelled before the dispatcher ever
         // schedules it -- which is why `recordInBackground` hands the write to a scope
         // of its own rather than to `viewModelScope`.
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = newWriterScope()
         val job = scope.launch {
             delay(SLOW_MS)
             write(1L, "page 9 of 20")
@@ -126,11 +155,12 @@ class ReadingProgressStoreCancellationTest {
     fun `a write already in flight survives the cancellation of its scope`() = runBlocking {
         // The frame after the screen closes: the coroutine is inside `edit` and the
         // scope is cancelled underneath it.
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = newWriterScope()
 
-        scope.launch { write(2L, "page 9 of 20") }
+        val job = scope.launch { write(2L, "page 9 of 20") }
         awaitStored(2L, "page 9 of 20")
         scope.cancel()
+        job.join()
 
         assertEquals(
             "a write that reached edit must still land",
@@ -143,15 +173,17 @@ class ReadingProgressStoreCancellationTest {
     fun `cancelling a scope does not discard writes it queued first`() = runBlocking {
         // The property the caller actually leans on: one cancellation must not take
         // the queue with it.
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = newWriterScope()
 
-        scope.launch { write(3L, "a") }
-        scope.launch { write(4L, "b") }
+        val job1 = scope.launch { write(3L, "a") }
+        val job2 = scope.launch { write(4L, "b") }
 
         awaitStored(3L, "a")
         awaitStored(4L, "b")
         scope.cancel()
 
+        job1.join()
+        job2.join()
         val stored = read()
         assertEquals("a", stored["3"])
         assertEquals("b", stored["4"])
@@ -169,10 +201,10 @@ class ReadingProgressStoreCancellationTest {
         // This is why "a launched write is safe" is the wrong thing to write in a
         // comment. The window is not the whole write; it closes the moment the
         // transform starts running.
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = newWriterScope()
         val enteredTransform = CompletableDeferred<Unit>()
 
-        scope.launch {
+        val job = scope.launch {
             dataStore.edit { prefs ->
                 enteredTransform.complete(Unit)
                 delay(SLOW_MS)
@@ -182,6 +214,7 @@ class ReadingProgressStoreCancellationTest {
 
         withTimeout(TIMEOUT_MS) { enteredTransform.await() }
         scope.cancel()
+        job.join()
 
         // Give the actor time to finish unwinding before looking.
         delay(SLOW_MS * 3)
@@ -199,10 +232,10 @@ class ReadingProgressStoreCancellationTest {
         // A later write from a live scope still lands, so the failure is one lost
         // update rather than a dead store -- which is the difference between a bug and
         // an outage.
-        val doomed = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val doomed = newWriterScope()
         val entered = CompletableDeferred<Unit>()
 
-        doomed.launch {
+        val doomedJob = doomed.launch {
             dataStore.edit { prefs ->
                 entered.complete(Unit)
                 delay(SLOW_MS)
@@ -212,6 +245,7 @@ class ReadingProgressStoreCancellationTest {
 
         withTimeout(TIMEOUT_MS) { entered.await() }
         doomed.cancel()
+        doomedJob.join()
         delay(SLOW_MS * 3)
 
         assertNull(
@@ -220,10 +254,11 @@ class ReadingProgressStoreCancellationTest {
         )
 
         // A different scope, unaffected by the cancellation above.
-        val live = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        live.launch { write(8L, "afterwards") }
+        val live = newWriterScope()
+        val liveJob = live.launch { write(8L, "afterwards") }
         awaitStored(8L, "afterwards")
         live.cancel()
+        liveJob.join()
 
         assertEquals(
             "a write from a live scope must still land after an interrupted one",
@@ -236,7 +271,7 @@ class ReadingProgressStoreCancellationTest {
     fun `the launch job settles once the write it owns has landed`() = runBlocking {
         // `updateData` suspends on the actor's ack, so an awaited launch is a join
         // that means something: by the time it completes, the bytes are down.
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = newWriterScope()
         val job: Job = scope.launch { write(5L, "page 12 of 40") }
 
         job.join()
@@ -248,7 +283,6 @@ class ReadingProgressStoreCancellationTest {
     private companion object {
         const val KEY = "progress_"
         const val TIMEOUT_MS = 5_000L
-        const val POLL_MS = 5L
 
         /** How long the cancelled-before-it-ran case stays unscheduled. */
         const val SLOW_MS = 200L

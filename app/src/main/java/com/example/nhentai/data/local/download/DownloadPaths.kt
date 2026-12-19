@@ -55,11 +55,13 @@ class DownloadPaths @Inject constructor(
         File(galleryDir(galleryId), "$META_FILE_NAME$TEMP_SUFFIX")
 
     /**
-     * True when [file] is an in-flight temporary file (`.tmp` atomic metadata write
-     * or `.part` partial page download) that must not be counted in disk totals.
+     * True when [file] is an in-flight temporary or backup file (`.tmp`, `.bak`,
+     * or `.part`) that must not be counted in disk totals.
      */
     fun isTransientFile(file: File): Boolean =
-        file.name.endsWith(TEMP_SUFFIX) || file.name.endsWith(PART_SUFFIX)
+        file.name.endsWith(TEMP_SUFFIX) ||
+            file.name.endsWith(PART_SUFFIX) ||
+            file.name.endsWith(BACKUP_SUFFIX)
 
     /**
      * Name for one page: `001.webp`.
@@ -122,6 +124,7 @@ class DownloadPaths @Inject constructor(
         const val META_FILE_NAME = ".meta.json"
         const val TEMP_SUFFIX = ".tmp"
         const val PART_SUFFIX = ".part"
+        const val BACKUP_SUFFIX = ".bak"
         const val MISSING_EXTENSION = "webp"
 
         /** Guards against a URL ending in something that is not really an extension. */

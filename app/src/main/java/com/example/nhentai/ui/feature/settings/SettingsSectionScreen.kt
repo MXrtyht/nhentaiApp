@@ -215,6 +215,7 @@ private fun AboutSectionRoute(
                         is UpdateMessage.CheckFailed,
                         is UpdateMessage.DownloadFailed,
                         UpdateMessage.InstallBlocked,
+                        UpdateMessage.InstallerLaunchFailed,
                         -> BannerTone.Error
                     },
                 ),

@@ -5,6 +5,8 @@ import com.example.nhentai.domain.model.GalleryPage
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -63,6 +65,18 @@ class DownloadPathsTest {
             "004.webp",
             paths.pageFileName(testPage(4, "https://cdn.example/galleries/1/4.toolongext")),
         )
+    }
+
+    @Test
+    fun `isTransientFile matches tmp, part, and bak suffixes only`() {
+        val context = mockk<Context>(relaxed = true)
+        val paths = DownloadPaths(context)
+
+        assertTrue(paths.isTransientFile(File(".meta.json.tmp")))
+        assertTrue(paths.isTransientFile(File(".meta.json.tmp.bak")))
+        assertTrue(paths.isTransientFile(File("001.webp.part")))
+        assertFalse(paths.isTransientFile(File(".meta.json")))
+        assertFalse(paths.isTransientFile(File("001.webp")))
     }
 
     private fun testPage(number: Int, imageUrl: String): GalleryPage = GalleryPage(

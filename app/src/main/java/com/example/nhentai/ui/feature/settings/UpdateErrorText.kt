@@ -32,6 +32,9 @@ class UpdateBannerFormatter(
         UpdateMessage.InstallBlocked ->
             resources.getString(R.string.settings_update_need_permission)
 
+        UpdateMessage.InstallerLaunchFailed ->
+            resources.getString(R.string.settings_update_err_installer_unavailable)
+
         UpdateMessage.InstallPermissionDeclined ->
             resources.getString(R.string.settings_update_permission_declined)
     }
@@ -69,5 +72,6 @@ fun UpdateError.describe(resources: Resources): String = when (this) {
     is UpdateError.Server -> resources.getString(R.string.settings_update_err_server, code)
     UpdateError.InvalidResponse -> resources.getString(R.string.settings_update_err_invalid_response)
     UpdateError.Storage -> resources.getString(R.string.settings_update_err_storage)
+    UpdateError.InstallerUnavailable -> resources.getString(R.string.settings_update_err_installer_unavailable)
     UpdateError.Generic -> resources.getString(R.string.settings_update_err_generic)
 }

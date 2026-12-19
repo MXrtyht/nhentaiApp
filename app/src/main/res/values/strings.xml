@@ -222,6 +222,7 @@
     <string name="settings_update_permission_declined">Update check cancelled — this app needs permission to install.</string>
     <string name="settings_update_failed">Update check failed</string>
     <string name="settings_update_download_failed">Update download failed</string>
+    <string name="settings_update_install_failed">Could not open installer</string>
     <string name="settings_update_banner_check_failed">Update check failed: %1$s</string>
     <string name="settings_update_banner_download_failed">Update download failed: %1$s</string>
     <string name="settings_update_wait_seconds">%1$ds</string>
@@ -237,6 +238,7 @@
     <string name="settings_update_err_server">GitHub server error (HTTP %1$d). Try again later.</string>
     <string name="settings_update_err_invalid_response">Unexpected response from GitHub. Check proxy or network login.</string>
     <string name="settings_update_err_storage">Could not save APK. Check available device storage.</string>
+    <string name="settings_update_err_installer_unavailable">No installer could handle the update package on this device.</string>
     <string name="settings_update_err_generic">Unexpected error. Please try again later.</string>
     <string name="settings_update_dialog_title">Update to %1$s?</string>
     <string name="settings_update_dialog_body">The download starts only if you continue. The installer opens when it finishes.</string>

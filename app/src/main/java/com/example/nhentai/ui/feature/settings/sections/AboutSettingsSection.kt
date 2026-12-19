@@ -182,6 +182,7 @@ private fun UpdateRow(
                 when (state.phase) {
                     UpdateFailurePhase.Check -> R.string.settings_update_failed
                     UpdateFailurePhase.Download -> R.string.settings_update_download_failed
+                    UpdateFailurePhase.Install -> R.string.settings_update_install_failed
                 },
             ),
             icon = Icons.Outlined.Refresh,

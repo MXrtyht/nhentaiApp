@@ -65,13 +65,18 @@ sealed interface InstallProgress {
     data object InstallerLaunched : InstallProgress
 
     /**
-     * The download finished but the installer could not be started.
-     *
-     * Almost always the "install unknown apps" permission not being granted for
-     * this app; the screen turns this into a prompt that opens the relevant
-     * settings page.
+     * The download finished, but this app does not have the "install unknown
+     * apps" permission yet. The screen turns this into a prompt that opens the
+     * relevant settings page.
      */
     data object NeedsInstallPermission : InstallProgress
+
+    /**
+     * The download finished and the app has install permission, but launching the
+     * system installer failed (for example, no installer is available or the URI
+     * was rejected).
+     */
+    data object InstallerLaunchFailed : InstallProgress
 }
 
 /**

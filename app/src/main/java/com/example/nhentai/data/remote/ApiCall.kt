@@ -1,8 +1,13 @@
 package com.example.nhentai.data.remote
 
+import com.example.nhentai.data.remote.interceptor.parseRetryAfterMillis
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.ResponseBody
 import retrofit2.HttpException
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -31,7 +36,7 @@ internal suspend fun <T> apiCall(block: suspend () -> T): Result<T> = try {
 
 private fun HttpException.toApiException(): ApiException {
     val code = code()
-    val retryAfter = response()?.headers()?.get("Retry-After")?.toLongOrNull()
+    val retryAfter = parseRetryAfterSeconds(response()?.headers()?.get("Retry-After"))
     val bodyMessage = response()?.errorBody().readErrorMessage()
 
     return when {
@@ -55,18 +60,87 @@ private fun HttpException.toApiException(): ApiException {
 }
 
 /**
- * Pulls the `error` field out of `{"error": "..."}`, falling back to a raw
- * body snippet. The body is consumed, so callers must not read it again.
+ * Parses a numeric `Retry-After` delta-seconds header for user-facing display.
+ *
+ * Reuses [parseRetryAfterMillis] so whitespace trimming and overflow handling
+ * stay consistent across the network layer. Returns `null` for blank,
+ * non-numeric, non-positive, or overflowing values so callers fall back to a
+ * generic rate-limit prompt instead of showing `0s` or negative waits.
  */
-private fun ResponseBody?.readErrorMessage(): String? = try {
-    val raw = this?.string().orEmpty().trim()
-    when {
-        raw.isEmpty() -> null
-        else -> ERROR_FIELD.find(raw)?.groupValues?.getOrNull(1)
-            ?: raw.take(200).ifBlank { null }
+internal fun parseRetryAfterSeconds(rawHeader: String?): Long? =
+    parseRetryAfterMillis(rawHeader)
+        ?.takeIf { it > 0L && it < Long.MAX_VALUE }
+        ?.div(1_000L)
+
+/**
+ * Pulls the first non-blank string value matching [jsonFields] out of a JSON
+ * error body, falling back to a short raw snippet. Reads at most [maxBytes] so
+ * oversized proxy or HTML error pages cannot exhaust memory. The body is
+ * consumed and closed, so callers must not read it again.
+ */
+internal fun ResponseBody?.readErrorMessage(
+    jsonFields: List<String> = DEFAULT_ERROR_FIELDS,
+    maxBytes: Int = MAX_ERROR_BODY_BYTES,
+): String? {
+    val body = this ?: return null
+    return try {
+        body.use {
+            val raw = it.readPrefix(maxBytes).trim()
+            if (raw.isEmpty()) return null
+            extractJsonErrorField(raw, jsonFields)?.take(MAX_ERROR_MESSAGE_CHARS)
+                ?: raw.take(MAX_ERROR_MESSAGE_CHARS).ifBlank { null }
+        }
+    } catch (_: Exception) {
+        null
     }
-} catch (e: Exception) {
-    null
 }
 
-private val ERROR_FIELD = "\"error\"\\s*:\\s*\"([^\"]*)\"".toRegex()
+private fun ResponseBody.readPrefix(maxBytes: Int): String {
+    if (maxBytes <= 0) return ""
+    val charset = contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+    val buffer = ByteArray(minOf(READ_BUFFER_BYTES, maxBytes))
+    val out = ByteArrayOutputStream(minOf(INITIAL_OUTPUT_BYTES, maxBytes))
+    byteStream().use { input ->
+        var remaining = maxBytes
+        while (remaining > 0) {
+            val read = input.read(buffer, 0, minOf(buffer.size, remaining))
+            if (read == -1) break
+            out.write(buffer, 0, read)
+            remaining -= read
+        }
+    }
+    return String(out.toByteArray(), charset)
+}
+
+private fun extractJsonErrorField(raw: String, jsonFields: List<String>): String? {
+    if (jsonFields.isEmpty()) return null
+
+    val jsonObject = runCatching { ERROR_JSON.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+    if (jsonObject != null) {
+        for (field in jsonFields) {
+            val primitive = jsonObject[field] as? JsonPrimitive
+            if (primitive != null && primitive.isString) {
+                val value = primitive.content.trim()
+                if (value.isNotEmpty()) return value
+            }
+        }
+    }
+
+    // Fallback when the JSON body was truncated at maxBytes or is non-standard.
+    val escapedAlternation = jsonFields.joinToString("|") { Regex.escape(it) }
+    val pattern = "\"(?:$escapedAlternation)\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"".toRegex()
+    val rawValue = pattern.find(raw)?.groupValues?.getOrNull(1) ?: return null
+    val decoded = runCatching { ERROR_JSON.decodeFromString<String>("\"$rawValue\"") }
+        .getOrDefault(rawValue)
+    return decoded.trim().ifEmpty { null }
+}
+
+private const val MAX_ERROR_BODY_BYTES = 16 * 1024
+private const val MAX_ERROR_MESSAGE_CHARS = 200
+private const val READ_BUFFER_BYTES = 4 * 1024
+private const val INITIAL_OUTPUT_BYTES = 1024
+private val DEFAULT_ERROR_FIELDS = listOf("error")
+private val ERROR_JSON = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+}

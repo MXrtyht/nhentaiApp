@@ -31,6 +31,7 @@ import javax.net.ssl.SSLException
 enum class UpdateFailurePhase {
     Check,
     Download,
+    Install,
 }
 
 /** What the update row is currently doing. */
@@ -82,7 +83,7 @@ sealed interface UpdateState {
      */
     data class NeedsInstallPermission(val update: UpdateInfo) : UpdateState
 
-    /** The check or the download failed. */
+    /** The check, download, or installer launch failed. */
     data class Failed(
         val error: UpdateError,
         val phase: UpdateFailurePhase = UpdateFailurePhase.Check,
@@ -101,6 +102,7 @@ sealed interface UpdateError {
     data class Server(val code: Int) : UpdateError
     data object InvalidResponse : UpdateError
     data object Storage : UpdateError
+    data object InstallerUnavailable : UpdateError
     data object Generic : UpdateError
 }
 
@@ -110,6 +112,7 @@ sealed interface UpdateMessage {
     data class CheckFailed(val error: UpdateError) : UpdateMessage
     data class DownloadFailed(val error: UpdateError) : UpdateMessage
     data object InstallBlocked : UpdateMessage
+    data object InstallerLaunchFailed : UpdateMessage
 
     /**
      * The check stopped because installing is not allowed.
@@ -280,6 +283,14 @@ class UpdateViewModel @Inject constructor(
                         InstallProgress.NeedsInstallPermission -> {
                             _uiState.value = UpdateState.NeedsInstallPermission(update)
                             _effects.send(UpdateMessage.InstallBlocked)
+                        }
+
+                        InstallProgress.InstallerLaunchFailed -> {
+                            _uiState.value = UpdateState.Failed(
+                                error = UpdateError.InstallerUnavailable,
+                                phase = UpdateFailurePhase.Install,
+                            )
+                            _effects.send(UpdateMessage.InstallerLaunchFailed)
                         }
                     }
                 }

@@ -5,11 +5,14 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import com.example.nhentai.BuildConfig
+import com.example.nhentai.data.download.commitDownloadedFile
 import com.example.nhentai.data.local.update.UpdatePackageStore
 import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.data.remote.UpdateApi
 import com.example.nhentai.data.remote.dto.GitHubReleaseDto
 import com.example.nhentai.data.remote.dto.UpdateManifestDto
+import com.example.nhentai.data.remote.parseRetryAfterSeconds
+import com.example.nhentai.data.remote.readErrorMessage
 import com.example.nhentai.domain.model.UpdateInfo
 import com.example.nhentai.domain.model.isUpdateAvailable
 import com.example.nhentai.domain.repository.InstallProgress
@@ -17,15 +20,21 @@ import com.example.nhentai.domain.repository.UpdateRepository
 import com.example.nhentai.domain.repository.UpdateStorageException
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.ResponseBody
 import retrofit2.HttpException
 import java.io.EOFException
 import java.io.File
@@ -166,16 +175,12 @@ class UpdateRepositoryImpl @Inject constructor(
         try {
             download(update, partial) { fraction -> emit(InstallProgress.Downloading(fraction)) }
 
-            // Renamed only once complete, so a package that exists is a package
-            // that is whole. The installer reads this file; a truncated one would
-            // fail with a parse error rather than something the user can act on.
-            if (!partial.renameTo(target)) {
-                try {
-                    partial.copyTo(target, overwrite = true)
-                    partial.delete()
-                } catch (e: IOException) {
-                    throw UpdateStorageException(e)
-                }
+            // Moved only once complete, falling back to a verified copy that
+            // removes any half-written target on failure (same contract as A13).
+            try {
+                commitDownloadedFile(partial, target)
+            } catch (e: IOException) {
+                throw UpdateStorageException(e)
             }
 
             emit(install(target))
@@ -214,88 +219,110 @@ class UpdateRepositoryImpl @Inject constructor(
         update: UpdateInfo,
         destination: File,
         onProgress: suspend (Float) -> Unit,
-    ) {
+    ): Unit = coroutineScope {
         val request = Request.Builder().url(update.downloadUrl).build()
-
-        val response = try {
-            httpClient.newCall(request).execute()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: IOException) {
-            throw ApiException.Network(e)
+        val call = httpClient.newCall(request)
+        val scope = this
+        // Cancel the synchronous OkHttp call immediately when this scope enters
+        // the Cancelling state; single-arg invokeOnCompletion only fires after
+        // completion and cannot unblock a thread parked in execute()/read().
+        val cancelWatcher = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!scope.isActive) {
+                    call.cancel()
+                }
+            }
         }
 
-        response.use { res ->
-            if (!res.isSuccessful) {
-                throw mapGitHubHttpError(
-                    code = res.code,
-                    retryAfterHeader = res.header("Retry-After"),
-                    rateLimitRemainingHeader = res.header("X-RateLimit-Remaining"),
-                    rateLimitResetHeader = res.header("X-RateLimit-Reset"),
-                    bodyMessage = res.body.readGitHubErrorMessage(),
-                )
-            }
-
-            // Captive portals and proxy block pages commonly answer 200 OK with
-            // an HTML page instead of the APK binary.
-            val contentType = res.header("Content-Type")
-            if (contentType != null && contentType.startsWith("text/html", ignoreCase = true)) {
-                throw ApiException.Serialization(
-                    IOException("Unexpected HTML response ($contentType) instead of APK"),
-                )
-            }
-
-            val body = res.body
-            val contentLength = body.contentLength()
-            val total = contentLength.takeIf { it > 0 } ?: update.sizeBytes
-            val buffer = ByteArray(BUFFER_BYTES)
-
-            val output = try {
-                destination.outputStream()
+        try {
+            val response = try {
+                call.execute()
             } catch (e: IOException) {
-                throw UpdateStorageException(e)
+                currentCoroutineContext().ensureActive()
+                throw ApiException.Network(e)
             }
 
-            var copied = 0L
-            var lastReported = -1f
+            response.use { res ->
+                if (!res.isSuccessful) {
+                    throw mapGitHubHttpError(
+                        code = res.code,
+                        retryAfterHeader = res.header("Retry-After"),
+                        rateLimitRemainingHeader = res.header("X-RateLimit-Remaining"),
+                        rateLimitResetHeader = res.header("X-RateLimit-Reset"),
+                        bodyMessage = res.body.readErrorMessage(GITHUB_ERROR_FIELDS),
+                    )
+                }
 
-            body.byteStream().use { input ->
-                output.use { out ->
-                    while (true) {
-                        val read = try {
-                            input.read(buffer)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: IOException) {
-                            throw ApiException.Network(e)
-                        }
-                        if (read == -1) break
+                // Captive portals and proxy block pages commonly answer 200 OK with
+                // an HTML page instead of the APK binary.
+                val contentType = res.header("Content-Type")
+                if (contentType != null && contentType.startsWith("text/html", ignoreCase = true)) {
+                    throw ApiException.Serialization(
+                        IOException("Unexpected HTML response ($contentType) instead of APK"),
+                    )
+                }
 
-                        try {
-                            out.write(buffer, 0, read)
-                        } catch (e: IOException) {
-                            throw UpdateStorageException(e)
-                        }
-                        copied += read
+                val body = res.body
+                val contentLength = body.contentLength()
+                val total = contentLength.takeIf { it > 0 } ?: update.sizeBytes
+                val buffer = ByteArray(BUFFER_BYTES)
 
-                        if (total > 0) {
-                            val fraction = (copied.toFloat() / total).coerceIn(0f, 1f)
-                            // Reported in whole percent so a fast download does
-                            // not emit hundreds of states the UI cannot draw.
-                            if (fraction - lastReported >= PROGRESS_STEP || fraction >= 1f) {
-                                lastReported = fraction
-                                onProgress(fraction)
+                val output = try {
+                    destination.outputStream()
+                } catch (e: IOException) {
+                    throw UpdateStorageException(e)
+                }
+
+                var copied = 0L
+                var lastReported = -1f
+
+                body.byteStream().use { input ->
+                    output.use { out ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = try {
+                                input.read(buffer)
+                            } catch (e: IOException) {
+                                currentCoroutineContext().ensureActive()
+                                throw ApiException.Network(e)
+                            }
+                            if (read == -1) break
+
+                            try {
+                                out.write(buffer, 0, read)
+                            } catch (e: IOException) {
+                                throw UpdateStorageException(e)
+                            }
+                            copied += read
+
+                            if (total > 0) {
+                                val fraction = (copied.toFloat() / total).coerceIn(0f, 1f)
+                                // Reported in whole percent so a fast download does
+                                // not emit hundreds of states the UI cannot draw.
+                                if (fraction - lastReported >= PROGRESS_STEP || fraction >= 1f) {
+                                    lastReported = fraction
+                                    onProgress(fraction)
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            if (contentLength > 0 && copied < contentLength) {
-                throw ApiException.Serialization(
-                    EOFException("Incomplete APK download: $copied / $contentLength bytes"),
-                )
+                if (copied == 0L) {
+                    throw ApiException.Serialization(
+                        EOFException("Empty APK download: 0 bytes received"),
+                    )
+                }
+                if (contentLength > 0 && copied < contentLength) {
+                    throw ApiException.Serialization(
+                        EOFException("Incomplete APK download: $copied / $contentLength bytes"),
+                    )
+                }
             }
+        } finally {
+            cancelWatcher.cancel()
         }
     }
 
@@ -324,11 +351,10 @@ class UpdateRepositoryImpl @Inject constructor(
         runCatching { context.startActivity(intent) }.fold(
             onSuccess = { InstallProgress.InstallerLaunched },
             onFailure = { error ->
-                // No installer on the device, or the URI was rejected. Reporting
-                // the permission case is the only actionable answer, and the file
-                // is already on disk so retrying costs nothing.
+                // Permission was already confirmed above; report a launch failure
+                // instead of misleading the user into opening install permissions.
                 Log.w(TAG, "could not launch installer", error)
-                InstallProgress.NeedsInstallPermission
+                InstallProgress.InstallerLaunchFailed
             },
         )
     }
@@ -366,7 +392,7 @@ private fun HttpException.toGitHubApiException(): ApiException {
         retryAfterHeader = headers?.get("Retry-After"),
         rateLimitRemainingHeader = headers?.get("X-RateLimit-Remaining"),
         rateLimitResetHeader = headers?.get("X-RateLimit-Reset"),
-        bodyMessage = response?.errorBody().readGitHubErrorMessage(),
+        bodyMessage = response?.errorBody().readErrorMessage(GITHUB_ERROR_FIELDS),
     )
 }
 
@@ -388,7 +414,7 @@ internal fun mapGitHubHttpError(
             )
         )
     if (isRateLimited) {
-        val retryAfterSeconds = retryAfterHeader?.trim()?.toLongOrNull()
+        val retryAfterSeconds = parseRetryAfterSeconds(retryAfterHeader)
             ?: rateLimitResetHeader?.trim()?.toLongOrNull()?.let { reset ->
                 (reset - nowEpochSeconds).coerceAtLeast(1L)
             }
@@ -410,15 +436,4 @@ internal fun mapGitHubHttpError(
     }
 }
 
-private fun ResponseBody?.readGitHubErrorMessage(): String? = try {
-    val raw = this?.string().orEmpty().trim()
-    when {
-        raw.isEmpty() -> null
-        else -> GITHUB_MESSAGE_FIELD.find(raw)?.groupValues?.getOrNull(1)
-            ?: raw.take(200).ifBlank { null }
-    }
-} catch (_: Exception) {
-    null
-}
-
-private val GITHUB_MESSAGE_FIELD = "\"(?:message|error)\"\\s*:\\s*\"([^\"]*)\"".toRegex()
+private val GITHUB_ERROR_FIELDS = listOf("message", "error")

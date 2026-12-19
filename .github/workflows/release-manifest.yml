@@ -119,6 +119,8 @@ jobs:
         run: ./gradlew :app:assembleRelease --stacktrace --console=plain
 
       - name: Verify release APK
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
         run: |
           set -euo pipefail
           apk="app/build/outputs/apk/release/app-release.apk"
@@ -131,7 +133,7 @@ jobs:
             echo ""
             echo "| Field | Value |"
             echo "| :--- | :--- |"
-            echo "| Tag | \`${{ needs.resolve.outputs.tag }}\` |"
+            echo "| Tag | \`${TAG}\` |"
             echo "| Size (bytes) | \`${size}\` |"
             echo "| SHA-256 | \`${sha256}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
