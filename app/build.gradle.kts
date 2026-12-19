@@ -70,8 +70,8 @@ android {
         applicationId = "com.example.nhentai"
         minSdk = 26
         targetSdk = 37
-        versionCode = 21
-        versionName = "1.5.2"
+        versionCode = 22
+        versionName = "1.5.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

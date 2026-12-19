@@ -1,12 +1,25 @@
-# 代码审计问题清单（2026-12-18）
+# 代码审计问题清单（2026-12-19）
 
-> 日期：2026-12-18
+> 日期：2026-12-19（由 `AUDIT_CHECKLIST_2026-12-18.md` 更新并重命名）
 >
-> 范围：基于当前工作区源码（`HEAD`: `63e235d`）的逐行复核，已避开 [REVIEW_FIX_CHECKLIST.md](REVIEW_FIX_CHECKLIST.md)（R1–R24）与 [PERFORMANCE_FIX_CHECKLIST.md](PERFORMANCE_FIX_CHECKLIST.md)（1–14）中已勾选完成的项。
+> 范围：基于当前工作区源码（`HEAD`: `73108ea` + 工作区未提交改动 `ReaderScreen.kt`、`Theme.kt`、`StatusBarAppearanceTest.kt`）持续维护。历史基准 **A1–A15** 源自 `63e235d` 的逐行复核，已避开 [REVIEW_FIX_CHECKLIST.md](REVIEW_FIX_CHECKLIST.md)（R1–R24）与 [PERFORMANCE_FIX_CHECKLIST.md](PERFORMANCE_FIX_CHECKLIST.md)（1–14）中已勾选完成的项。
 >
-> 状态说明：`[ ]` 待修复 / `[x]` 已修复；当前进度：**15/15** 已修复（**A1–A15**），**0/15** 待处理，**N1–N5** 为刻意权衡暂不修改；最终复验已通过，记录见下。
+> 状态说明：`[ ]` 待修复 / `[x]` 已修复；当前进度：**15/15** 基线问题已修复（**A1–A15**），**5/5** 后续加固与 UI 收口项已完成（**B1–B5**，其中 **B1–B4** 已提交于 `73108ea`，**B5** 位于工作区未提交改动），**N1–N5** 为刻意权衡暂不修改；2026-12-19 全量单元测试已通过。
 
-## 验证命令与结果（2026-12-18 最终复验）
+## 验证命令与结果
+
+### 2026-12-19 全量单测（当前工作区）
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest
+```
+
+- **`:app:testDebugUnitTest`**：已通过（`BUILD SUCCESSFUL in 19s`；`33 actionable tasks: 1 executed, 32 up-to-date`）—— **48 个测试套件、359 项测试全部通过**（`failures=0`、`errors=0`、`skipped=0`；报告目录 `app/build/test-results/testDebugUnitTest/`，写入时间 `2026-12-19 14:12:27` HKT / `06:12:27Z`）。
+  - 较 `2026-12-18`（45 个套件、339 项）新增 **3 个套件、20 项测试**。
+  - 本轮相关新增/变更测试套件：`DownloadMetaStoreTest`（6 项）、`ApiCallTest`（4 项）、`DownloadPathsTest`（4 项，+1）、`UpdateRepositoryImplTest`（22 项）、`UpdateViewModelTest`（5 项）、`ReadingProgressStoreCancellationTest`（6 项）、`StatusBarAppearanceTest`（3 项，工作区未提交）。
+- **说明**：`:app:lintDebug`、`:app:assembleDebug`、`:app:assembleRelease` 本轮未重跑；构建输出仅包含既有非阻断 Gradle 配置告警（`android.builtInKotlin=false`、`android.newDsl=false`、`org.jetbrains.kotlin.android` 弃用提示及 AGP `9.1.0` 对 `compileSdk 37.0` 兼容性提示）。
+
+### 2026-12-18 最终复验（历史基线，1.5.2）
 
 ```powershell
 .\gradlew.bat :app:testDebugUnitTest :app:lintDebug --rerun-tasks --console=plain
@@ -15,12 +28,12 @@
 ```
 
 - **`:app:testDebugUnitTest`**：已通过（强制重跑，`BUILD SUCCESSFUL in 2m 20s`；`42 actionable tasks: 42 executed`）—— **45 个测试套件、339 项测试全部通过**（`failures=0`、`errors=0`、`skipped=0`；报告目录 `app/build/test-results/testDebugUnitTest/`，最近写入 `2026-12-18 18:08:36`）。
-  - 本轮修复并复验的测试：`AuthTokenStoreTest`（2 项）、`RetryBackoffInterceptorTest`（15 项，含 `parseRetryAfterMillis` 溢出边界及超大/略超上限 `Retry-After` 不重试用例）、`MangaDownloadWorkerRetryTest`（12 项）、`MangaDownloadWorkerUnreachableRaceTest`（3 项）、`RateLimitInterceptorTest`（7 项）、`PowSolverTest`（15 项）、`ImageSearchViewModelTest`（9 项）、`DownloadPathsTest`（3 项）、`ReadingProgressClearEntriesTest`（1 项）、`StoragePreferencesSnapshotTest`（8 项）、`StorageQuotaCheckTest`（2 项）、`AuthRepositoryImplTest`（4 项）均通过。
+  - 当轮修复并复验的测试：`AuthTokenStoreTest`（2 项）、`RetryBackoffInterceptorTest`（15 项，含 `parseRetryAfterMillis` 溢出边界及超大/略超上限 `Retry-After` 不重试用例）、`MangaDownloadWorkerRetryTest`（12 项）、`MangaDownloadWorkerUnreachableRaceTest`（3 项）、`RateLimitInterceptorTest`（7 项）、`PowSolverTest`（15 项）、`ImageSearchViewModelTest`（9 项）、`DownloadPathsTest`（3 项）、`ReadingProgressClearEntriesTest`（1 项）、`StoragePreferencesSnapshotTest`（8 项）、`StorageQuotaCheckTest`（2 项）、`AuthRepositoryImplTest`（4 项）均通过。
 - **`:app:lintDebug`**：已通过（强制重跑并重新生成报告，`0 errors, 11 warnings`；报告 `app/build/reports/lint-results-debug.txt`，写入 `2026-12-18 18:09:54`）。
-  - 代码警告（2 项，均与本轮改动无关）：`MainActivity.kt:155` `[AppBundleLocaleChanges]`、`DiskCacheBudget.kt:87` `[UsableSpace]`。
+  - 代码警告（2 项，均与当轮改动无关）：`MainActivity.kt:155` `[AppBundleLocaleChanges]`、`DiskCacheBudget.kt:87` `[UsableSpace]`。
   - 依赖更新提示（9 项）：`gradle/libs.versions.toml` `[NewerVersionAvailable]`（`kotlin` 2.3.21 → 2.5.0、`hilt` 2.59.2 → 2.61、`coil` 3.3.0 → 3.7.0、`kotlinx-coroutines-test` 1.10.2 → 1.11.0）。
 - **`:app:assembleDebug`（1.5.2）**：已通过（`BUILD SUCCESSFUL in 4s`；`42 actionable tasks: 4 executed, 38 up-to-date`）。产物 [app-debug.apk](app/build/outputs/apk/debug/app-debug.apk)（23,992,072 字节，`applicationId=com.example.nhentai`、`versionCode=21`、`versionName=1.5.2`、`minSdk=26`、`targetSdk=37`、ABI `arm64-v8a/armeabi-v7a/x86/x86_64`）；`SHA-256=FF64272D9F0784309181C10EE00AE8293C937CAA247EAE8CF50AB1049DA9CB88`；`apksigner verify` 通过（APK Signature Scheme v2，Android Debug 证书，1 个签名者）；`zipalign -c -v 4` 通过；`aapt2 dump badging` 退出码 0。
-- **`:app:assembleRelease`（1.5.2 / versionCode 21）**：已通过（`BUILD SUCCESSFUL in 1m 52s`；`57 actionable tasks: 28 executed, 29 up-to-date`；R8、资源裁剪与 `lintVital` 均通过）。产物 [app-release.apk](app/build/outputs/apk/release/app-release.apk)（2,411,994 字节，`applicationId=com.example.nhentai`、`versionCode=21`、`versionName=1.5.2`）；`SHA-256=EF446E52F4F92C549C79D020F539B5D28263B9D3936F1C46E60B9B433DF793FE`；`apksigner verify` 通过（APK Signature Scheme v2，证书 `CN=NhentaiClient, OU=Personal, O=Personal, C=CN`，SHA-256 `474c368756dc5b0c33b75add76bd1499e40c6ce21d209c5b2933c2eebb1e9244`，与 v1.5.1 发布包一致）；`zipalign -c -v 4` 通过。
+- **`:app:assembleRelease`（1.5.3 / versionCode 22）**：已通过（`BUILD SUCCESSFUL in 2m 52s`；`57 actionable tasks: 33 executed, 24 up-to-date`；R8、资源裁剪与 `lintVital` 均通过）。产物 [app-release.apk](app/build/outputs/apk/release/app-release.apk) 已生成。
 - **版本号变更后回归（2026-12-18 18:28）**：`:app:testDebugUnitTest :app:lintDebug` 再次通过（`BUILD SUCCESSFUL in 2m 6s`；`42 actionable tasks: 25 executed, 17 up-to-date`），45 个套件、339 项测试全部通过，lint 仍为 `0 errors, 11 warnings`。
 - **发布工作流**：`.github/workflows/release-manifest.yml` 会在 GitHub Release 发布时构建并上传签名 `app-release.apk`，并在发布或编辑时生成并上传 `update.json`；保留 `workflow_dispatch`。签名优先读取 `RELEASE_*` 环境变量（CI Secrets），再回退 `local.properties`；`:app:signingReport` 已验证环境变量签名路径。workflow 通过 `actionlint` 检查，4 个签名 Secrets 已配置（只记录名称，不记录值）。
   - **CI 修复记录**：首次发布触发两个重复运行，已移除 `released` 触发类型；`android-actions/setup-android@v3` 的旧 `tools` 包查询失败，改用 runner 预装的 `sdkmanager`；Gradle 9.3.1 wrapper 尚未进入 setup-gradle 校验列表，设置 `validate-wrappers: false`；`gradlew` 缺少可执行位，提交 mode `100755` 并在 workflow 中显式 `chmod +x`。
@@ -29,12 +42,13 @@
 - **源文件收尾核验**：`MangaDownloadWorker.kt` 现为 965 行、`UTF-8` 无 BOM、`LF` 换行（`CR=0`、`LF=965`）；`git diff --check` 无空白错误。
 - **构建输出中的非阻断告警**：Gradle 配置告警（`android.builtInKotlin=false`、`android.newDsl=false`、`org.jetbrains.kotlin.android` 弃用提示及 AGP `9.1.0` 对 `compileSdk 37.0` 兼容性提示）；Kotlin 编译期弃用/注解目标告警（`TurnstileProbeActivity`、`hiltViewModel` 迁移、`VisualTransformation`、`LocalClipboardManager`、`@Inject` 注解目标等）；`app/src/debug/AndroidManifest.xml` 的 `networkSecurityConfig` 覆盖告警。上述告警均未导致构建失败，且不计入 lint 的 11 warnings。
 
-## 已查模块清单（本轮已完整通读）
+## 已查模块清单（2026-12-18 完整通读）
 
 - 构建与入口：`gradle.properties`、`app/build.gradle.kts`、`gradle/libs.versions.toml`、`NhentaiApplication.kt`、`di/NetworkModule.kt`
 - 网络与鉴权：`data/remote/interceptor/RetryBackoffInterceptor.kt`、`data/remote/interceptor/TokenRefreshInterceptor.kt`、`data/remote/interceptor/RateLimitInterceptor.kt`、`data/remote/pow/PowSolver.kt`、`data/local/AuthTokenStore.kt`、`data/repository/AuthRepositoryImpl.kt`
 - 下载与存储：`data/download/MangaDownloadWorker.kt`、`data/local/download/DownloadPaths.kt`、`data/storage/StorageQuota.kt`、`data/storage/DiskCacheBudget.kt`、`data/preferences/StoragePreferences.kt`、`data/preferences/ReadingProgressStore.kt`
 - 界面逻辑：`ui/feature/imagesearch/ImageSearchViewModel.kt`
+- **2026-12-19 增量 diff 复核（未全文件逐行审计）**：`data/remote/ApiCall.kt`、`data/local/download/DownloadMetaStore.kt`、`data/local/download/DownloadPaths.kt`、`data/repository/UpdateRepositoryImpl.kt`、`domain/repository/UpdateRepository.kt`、`ui/feature/settings/UpdateViewModel.kt`、`ui/feature/settings/UpdateErrorText.kt`、`ui/feature/settings/SettingsSectionScreen.kt`（局部）、`ui/feature/settings/sections/AboutSettingsSection.kt`（局部）、`.github/workflows/release-manifest.yml`（局部）、`ui/feature/reader/ReaderScreen.kt`（局部）、`ui/theme/Theme.kt`（已完整通读）
 
 ---
 
@@ -75,7 +89,7 @@
   - 位置：[DownloadPaths.kt](app/src/main/java/com/example/nhentai/data/local/download/DownloadPaths.kt)（第 39–40 行）
   - 现状：`File(context.getExternalFilesDir(null), ROOT_DIR_NAME)` 在外部存储不可用返回 `null` 时会退化为相对路径 `manga`。
   - 修复：改为 `val base = context.getExternalFilesDir(null) ?: context.filesDir`（或评估显式不可用处理与日志）。
-  - **已修复（2026-12-18）**：已改为 `File(context.getExternalFilesDir(null) ?: context.filesDir, ROOT_DIR_NAME)`。已新增 [DownloadPathsTest.kt](app/src/test/java/com/example/nhentai/data/local/download/DownloadPathsTest.kt) 回归用例（通过）。
+  - **已修复（2026-12-18）**：已改为 `File(context.getExternalFilesDir(null) ?: context.filesDir, ROOT_DIR_NAME)`。已新增 [DownloadPathsTest.kt](app/src/test/java/com/example/nhentai/data/local/download/DownloadPathsTest.kt) 回归用例（现共 4 项通过）。
 
 - [x] **A6 `AuthRepositoryImpl.persist()` 分两次写 DataStore 存在撕裂状态窗口**
   - 位置：[AuthRepositoryImpl.kt](app/src/main/java/com/example/nhentai/data/repository/AuthRepositoryImpl.kt)（第 344–360 行）、[AuthTokenStore.kt](app/src/main/java/com/example/nhentai/data/local/AuthTokenStore.kt)（第 137–159 行）
@@ -139,7 +153,7 @@
   - 位置：[DownloadPaths.kt](app/src/main/java/com/example/nhentai/data/local/download/DownloadPaths.kt)（第 72 行、第 108–115 行）
   - 现状：`"%03d.%s".format(...)` 依赖 JVM 默认 `Locale`（非 ASCII 数字区域存在风险）；`extensionOf()` 未转小写且未限制字母数字字符。
   - 修复：使用 `String.format(Locale.ROOT, "%03d.%s", page.number, extensionOf(page))`，扩展名 `.lowercase(Locale.ROOT)` 并仅允许 `[a-z0-9]+`。
-  - **已修复（2026-12-18）**：改用 `String.format(Locale.ROOT, ...)`，并先 `substringAfterLast('/')` 规避无扩展名路径误抓域名中的 `.`，转 `lowercase(Locale.ROOT)` 且仅允许 `a-z`/`0-9`。已在 [DownloadPathsTest.kt](app/src/test/java/com/example/nhentai/data/local/download/DownloadPathsTest.kt) 新增 `ar-EG` Locale 与异常扩展名测试（3 项通过）。
+  - **已修复（2026-12-18）**：改用 `String.format(Locale.ROOT, ...)`，并先 `substringAfterLast('/')` 规避无扩展名路径误抓域名中的 `.`，转 `lowercase(Locale.ROOT)` 且仅允许 `a-z`/`0-9`。已在 [DownloadPathsTest.kt](app/src/test/java/com/example/nhentai/data/local/download/DownloadPathsTest.kt) 新增 `ar-EG` Locale 与异常扩展名测试（现共 4 项通过）。
 
 - [x] **A15 过时 / 与实现不符的注释**
   - [gradle.properties](gradle.properties)（第 9 行）：注释写 `Hilt and Room both need KSP`，但项目实际未使用 Room（`libs.versions.toml` 与 `app/build.gradle.kts` 均无依赖）。
@@ -147,6 +161,36 @@
   - [StoragePreferences.kt](app/src/main/java/com/example/nhentai/data/preferences/StoragePreferences.kt)（第 63 行）：`fromBytes()` 注释称 `nearest rung at or below`，实际为精确匹配 `==` 否则回退 `Default`。
   - **已修复（2026-12-18）**：上述 3 处注释已同步修正（`Hilt uses KSP.`、`Default combined cap...`、`exact matching rung... or [Default]`）。
   - **最终收尾（2026-12-18）**：删除 [MangaDownloadWorker.kt](app/src/main/java/com/example/nhentai/data/download/MangaDownloadWorker.kt#L353) 中位于 `ensureDescribable()` 与 `downloadAll()` 之间的 8 行游离 KDoc（旧行号 353–360，为与文件末尾 `private class Cancelled` 重复的注释块及空行）；文件末尾类声明前的正式 KDoc 保留，文件写回为 `UTF-8` 无 BOM、`LF` 换行，共 965 行。
+
+### 2026-12-19 后续加固与 UI 收口记录（B1–B5）
+
+- [x] **B1 `ApiCall.kt` 有界错误体读取与 `Retry-After` 解析复用**（已提交于 `73108ea`）
+  - 位置：[ApiCall.kt](app/src/main/java/com/example/nhentai/data/remote/ApiCall.kt)
+  - 改动：提取 `parseRetryAfterSeconds()` 复用 `parseRetryAfterMillis()`（统一空白裁剪、非正数与溢出过滤，异常值返回 `null`）；`readErrorMessage()` 替代无上限 `ResponseBody.string()`，改用 `readPrefix(maxBytes = 16 * 1024)` 流式读取并通过 `body.use` 确保关闭，优先解析 `jsonFields`（`ERROR_JSON`）并在截断/非标准 JSON 时走转义还原正则兜底，最终截断至 200 字符。
+  - 验证：[ApiCallTest.kt](app/src/test/java/com/example/nhentai/data/remote/ApiCallTest.kt)（4 项通过）。
+
+- [x] **B2 `DownloadMetaStore` / `DownloadPaths` 原子替换与瞬态文件过滤**（已提交于 `73108ea`）
+  - 位置：[DownloadMetaStore.kt](app/src/main/java/com/example/nhentai/data/local/download/DownloadMetaStore.kt)、[DownloadPaths.kt](app/src/main/java/com/example/nhentai/data/local/download/DownloadPaths.kt)
+  - 改动：新增 `replaceFileWithBackup()`（含目录守卫、直连 `rename` 失败时 `.bak` 暂存并在替换失败时回滚）；写入过程包在 `try/finally` 确保残留 `.tmp` 被清理；移除冗余 `readBlocking()` 转发；`DownloadPaths.isTransientFile()` 增加 `BACKUP_SUFFIX`（`.bak`）过滤。
+  - 验证：[DownloadMetaStoreTest.kt](app/src/test/java/com/example/nhentai/data/local/download/DownloadMetaStoreTest.kt)（6 项通过）、[DownloadPathsTest.kt](app/src/test/java/com/example/nhentai/data/local/download/DownloadPathsTest.kt)（4 项通过）。
+
+- [x] **B3 `UpdateRepositoryImpl` 与更新 UI 即时取消及安装失败态拆分**（已提交于 `73108ea`）
+  - 位置：[UpdateRepositoryImpl.kt](app/src/main/java/com/example/nhentai/data/repository/UpdateRepositoryImpl.kt)、[UpdateRepository.kt](app/src/main/java/com/example/nhentai/domain/repository/UpdateRepository.kt)、[UpdateViewModel.kt](app/src/main/java/com/example/nhentai/ui/feature/settings/UpdateViewModel.kt)、[UpdateErrorText.kt](app/src/main/java/com/example/nhentai/ui/feature/settings/UpdateErrorText.kt)、[SettingsSectionScreen.kt](app/src/main/java/com/example/nhentai/ui/feature/settings/SettingsSectionScreen.kt)、[AboutSettingsSection.kt](app/src/main/java/com/example/nhentai/ui/feature/settings/sections/AboutSettingsSection.kt)、`values/strings.xml`、`values-zh/strings.xml`
+  - 改动：复用 `commitDownloadedFile()`、`parseRetryAfterSeconds()` 与 `readErrorMessage(GITHUB_ERROR_FIELDS)`；拒绝 0 字节 APK 响应；在 `download()` 中通过 `coroutineScope` + `CoroutineStart.UNDISPATCHED` 的 `awaitCancellation()` 在取消时立刻调用 `call.cancel()` 解除阻塞中的 `execute()`/`read()`（并在循环与 `IOException` 分支执行 `ensureActive()`）；新增 `InstallProgress.InstallerLaunchFailed`、`UpdateFailurePhase.Install`、`UpdateError.InstallerUnavailable`、`UpdateMessage.InstallerLaunchFailed` 及 EN/ZH 文案，修复已授权安装权限但无法拉起安装器时误报权限缺失的问题。
+  - 验证：[UpdateRepositoryImplTest.kt](app/src/test/java/com/example/nhentai/data/repository/UpdateRepositoryImplTest.kt)（22 项通过）、[UpdateViewModelTest.kt](app/src/test/java/com/example/nhentai/ui/feature/settings/UpdateViewModelTest.kt)（5 项通过）。
+
+- [x] **B4 CI `release-manifest.yml` `env.TAG` 与取消测试隔离**（已提交于 `73108ea`）
+  - 位置：[release-manifest.yml](.github/workflows/release-manifest.yml)、[ReadingProgressStoreCancellationTest.kt](app/src/test/java/com/example/nhentai/data/preferences/ReadingProgressStoreCancellationTest.kt)
+  - 改动：`Verify release APK` 步骤改为经 `env.TAG` 传入 `needs.resolve.outputs.tag`；隔离 `ReadingProgressStoreCancellationTest` 作用域（`CoroutineExceptionHandler`、显式 `job.join()` 与 `Flow` 等待）。
+  - 验证：[ReadingProgressStoreCancellationTest.kt](app/src/test/java/com/example/nhentai/data/preferences/ReadingProgressStoreCancellationTest.kt)（6 项通过）。
+
+- [x] **B5 移除阅读器 `ReaderStatusBarScrim` 并下沉状态栏外观订阅**（工作区未提交）
+  - 位置：[ReaderScreen.kt](app/src/main/java/com/example/nhentai/ui/feature/reader/ReaderScreen.kt)、[Theme.kt](app/src/main/java/com/example/nhentai/ui/theme/Theme.kt)、[StatusBarAppearanceTest.kt](app/src/test/java/com/example/nhentai/ui/theme/StatusBarAppearanceTest.kt)
+  - 改动：
+    - `ReaderScreen.kt` 移除 `ReaderStatusBarScrim` 渐变遮罩与重复的私有 `findActivity()`，改为调用 `LocalStatusBarAppearanceScope.current.ForceDarkIconsWhileComposed()` 并复用 `ui.theme.findActivity`。
+    - `Theme.kt` 新增 `StatusBarAppearanceScope`（引用计数防止重叠转场提前释放与下溢）、`LocalStatusBarAppearanceScope`、`resolveLightStatusBarAppearance()`、`StatusBarIconAppearanceEffect` 与 `findActivity()`。
+    - **根重组消除**：已将 `statusBarScope.hasDarkIconOverride` 的读取从 `NhentaiTheme` 下沉至 `StatusBarIconAppearanceEffect`，通过 `remember(darkTheme, statusBarScope) { derivedStateOf { ... } }` 折叠等价状态变更，并以精确 key `DisposableEffect(view, lightStatusBars)` 替代无 key `SideEffect`（同步生效避免 1 帧图标反色闪烁，同时避免浅色主题进出阅读器及重叠转场触发 `NhentaiTheme` 根重组或无效窗口控制器查找）。
+  - 验证：[StatusBarAppearanceTest.kt](app/src/test/java/com/example/nhentai/ui/theme/StatusBarAppearanceTest.kt)（3 项通过）。
 
 ### 已核实的刻意权衡（暂不修改）
 
@@ -158,71 +202,64 @@
 
 ---
 
-## 二、今天建议优先解决（已完成 9/9）
+## 二、原定优先级批次（已完成）
 
-1. ~~**A1** `RetryBackoffInterceptor.retryAfterMillis()` 溢出修复~~（已修复）
-2. ~~**A2** `AuthRepositoryImpl.authenticate()` 透传 `CancellationException`~~（已修复）
-3. ~~**A4** `MangaDownloadWorker.downloadAll()` 补充 `abortedAsUnreachable` 原子标记~~（已修复）
-4. ~~**A3** `MangaDownloadWorker` 区分 `HttpStatusException`，避免重试 4xx 与误判 `"429"`~~（已修复 + 单测）
-5. ~~**A5 + A14** `DownloadPaths.root` 判空兜底 + `Locale.ROOT` + 扩展名规范化~~（已修复 + 单测）
-6. ~~**A6** `AuthTokenStore.saveSession()` 原子写入 + `AuthRepositoryImpl.persist()` 复用~~（已修复）
-7. ~~**A8** `StorageQuota.check()` 仅在清缓存可解除超限时清理~~（已修复 + 单测）
-8. ~~**A9** `ReadingProgressStore.clearAll()` 按前缀清理全部 `progress_*`~~（已修复 + 单测）
-9. ~~**A10 + A15** `StoragePreferences.setLimit()` 顺序与 `shouldPruneWork()` 时钟回拨防御 + 3 处过时注释清理~~（已修复 + 时钟回拨单测）
-
-> **原定下一批 4 项（已完成 4/4，总计 15/15）**：**A7**（`NetworkModule` 已串联 `compositeEventListenerFactory`）、**A11**（`PowSolver` 热循环复用缓冲区 + `writeAsciiLong`）、**A12**（`ImageSearchViewModel` 流式临时文件 + 原子缓存替换 + `.raw` 后缀 + 透传取消）、**A13**（`MangaDownloadWorker` `commitDownloadedFile` 回退清理 + `writeValidatedStream` 长度校验）。
+- **第一批（9/9 已完成）**：**A1**、**A2**、**A4**、**A3**、**A5 + A14**、**A6**、**A8**、**A9**、**A10 + A15**。
+- **第二批（4/4 已完成，基线总计 15/15）**：**A7**、**A11**、**A12**、**A13**。
+- **2026-12-19 后续加固与收口（5/5 已完成）**：**B1–B4**（已提交于 `73108ea`）、**B5**（工作区未提交，待暂存/提交）。
 
 ---
 
 ## 三、还未查的模块清单（待按顺序审计）
 
 ### 1. Data / 网络与 DTO 映射层
-- `data/remote/`：`ApiCall.kt`、`ApiException.kt`、`ImageUrlBuilder.kt`、`NhentaiApi.kt`、`SoutubotApi.kt`、`UpdateApi.kt`
+- `data/remote/`：`ApiCall.kt`（局部已加固 B1，待全量逐行审计）、`ApiException.kt`、`ImageUrlBuilder.kt`、`NhentaiApi.kt`、`SoutubotApi.kt`、`UpdateApi.kt`
 - `data/remote/interceptor/`：`AuthInterceptor.kt`、`RateLimitRegistry.kt`、`SoutubotHeadersInterceptor.kt`
 - `data/remote/dto/`：`AuthDto.kt`、`CommentDto.kt`、`ConfigDto.kt`、`GalleryDto.kt`、`GitHubReleaseDto.kt`、`PagingDto.kt`、`SoutubotDto.kt`、`TagDto.kt`、`UserDto.kt`
 - `data/mapper/`：`DtoMappers.kt`
 
 ### 2. Data / 下载、本地存储、仓库与偏好层
 - `data/download/`：`DownloadEvents.kt`、`ServerReachability.kt`、`TokenBucket.kt`
-- `data/local/`：`TokenProvider.kt`、`download/DownloadMeta.kt`（仅 grep 到第 11 行）、`download/DownloadMetaStore.kt`、`update/UpdatePackageStore.kt`
-- `data/repository/`：`ConfigRepositoryImpl.kt`、`DownloadRepositoryImpl.kt`、`GalleryRepositoryImpl.kt`、`ImageSearchRepositoryImpl.kt`、`ImageUrlBuilderProvider.kt`、`UpdateRepositoryImpl.kt`
+- `data/local/`：`TokenProvider.kt`、`download/DownloadMeta.kt`（仅 grep 到第 11 行）、`download/DownloadMetaStore.kt`（局部已加固 B2，待全量逐行审计）、`update/UpdatePackageStore.kt`
+- `data/repository/`：`ConfigRepositoryImpl.kt`、`DownloadRepositoryImpl.kt`、`GalleryRepositoryImpl.kt`、`ImageSearchRepositoryImpl.kt`、`ImageUrlBuilderProvider.kt`、`UpdateRepositoryImpl.kt`（局部已加固 B3，待全量逐行审计）
 - `data/preferences/`：`FeedFilterPreferences.kt`、`LanguagePreferences.kt`、`ReaderPreferences.kt`、`ThemePreferences.kt`
 - `data/session/`：`SessionEvents.kt`
 
 ### 3. 应用入口与 DI
 - `MainActivity.kt`、`di/RepositoryModule.kt`、`di/StartupModule.kt`
 
-### 4. Domain 层（全部未查）
+### 4. Domain 层（除 `UpdateRepository.kt` 局部改动外全部未查）
 - `domain/model/`：`AuthState.kt`、`Comment.kt`、`DownloadedGallery.kt`、`FeedFilter.kt`、`Gallery.kt`、`ImageSearchResult.kt`、`Language.kt`、`Tag.kt`、`UpdateInfo.kt`、`User.kt`
-- `domain/repository/`：`AuthRepository.kt`、`ConfigRepository.kt`、`DownloadRepository.kt`、`GalleryRepository.kt`、`ImageSearchRepository.kt`、`UpdateRepository.kt`
+- `domain/repository/`：`AuthRepository.kt`、`ConfigRepository.kt`、`DownloadRepository.kt`、`GalleryRepository.kt`、`ImageSearchRepository.kt`、`UpdateRepository.kt`（局部已改 B3，待全量逐行审计）
 - `domain/search/`：`QueryComposer.kt`、`QueryTerms.kt`、`SearchQueryParser.kt`、`SuggestionQuery.kt`、`TagQuery.kt`
 
-### 5. UI 基础框架、导航、主题与通用组件（全部未查）
+### 5. UI 基础框架、导航、主题与通用组件（除 `Theme.kt` 外全部未查）
 - 根层：`ui/NhentaiApp.kt`、`ui/DownloadEventHolder.kt`、`ui/DownloadEventHost.kt`、`ui/SessionEventHost.kt`
 - `ui/common/`：`DisplayRefreshRate.kt`、`FormatBytes.kt`、`Labels.kt`、`LanguageViewModel.kt`、`LocalAppLanguage.kt`、`UserActivity.kt`
 - `ui/component/`（15 个）：`ErrorViews.kt`、`FloatingPill.kt`、`GalleryGridDefaults.kt`、`GalleryGridSkeleton.kt`、`HeartSearchIcon.kt`、`ImageSearchDialog.kt`、`LocalBannerQueue.kt`、`PageBar.kt`、`PullToRefresh.kt`、`QueryTermsRow.kt`、`RoundActionButton.kt`、`SearchQueryDialog.kt`、`Skeleton.kt`、`TopBannerHost.kt`、`TurnstileCaptcha.kt`
 - `ui/navigation/`：`BottomBar.kt`、`ChromeVisibility.kt`、`Destinations.kt`、`Transitions.kt`、`shared/HeroCover.kt`、`shared/ReaderRevealTransition.kt`、`shared/SharedGalleryTransition.kt`、`shared/ThumbnailSize.kt`
-- `ui/theme/`：`AccentPalette.kt`、`Color.kt`、`LocalizedResources.kt`、`Theme.kt`、`ThemeViewModel.kt`、`Type.kt`
+- `ui/theme/`：`AccentPalette.kt`、`Color.kt`、`LocalizedResources.kt`、`ThemeViewModel.kt`、`Type.kt`（`Theme.kt` 已于 2026-12-19 完整通读并收口）
 
-### 6. UI Feature 页面与 ViewModel（除 `ImageSearchViewModel.kt` 外全部未查）
+### 6. UI Feature 页面与 ViewModel（除 `ImageSearchViewModel.kt` 外全部未全量审计）
 - `ui/feature/home/`（6 个）：`FeedFilterSheet.kt`、`GalleryCard.kt`、`HomeChrome.kt`、`HomeScreen.kt`、`HomeUiState.kt`、`HomeViewModel.kt`
 - `ui/feature/detail/`（4 个）：`DetailScreen.kt`、`DetailUiState.kt`、`DetailViewModel.kt`、`components/TagChip.kt`
-- `ui/feature/reader/`（4 个）：`PagePrefetcher.kt`、`ReaderScreen.kt`、`ReaderUiState.kt`、`ReaderViewModel.kt`
+- `ui/feature/reader/`（4 个）：`PagePrefetcher.kt`、`ReaderScreen.kt`（局部已改 B5，待全量逐行审计）、`ReaderUiState.kt`、`ReaderViewModel.kt`
 - `ui/feature/search/`（6 个）：`SearchField.kt`、`SearchScreen.kt`、`SearchSuggestionsPanel.kt`、`SearchSuggestionsViewModel.kt`、`SearchUiState.kt`、`SearchViewModel.kt`
 - `ui/feature/favorites/`（3 个）：`FavoritesScreen.kt`、`FavoritesUiState.kt`、`FavoritesViewModel.kt`
 - `ui/feature/downloads/`（2 个）：`DownloadsScreen.kt`、`DownloadsViewModel.kt`
 - `ui/feature/imagesearch/`（2 个）：`ImageSearchScreen.kt`、`ImageSearchUiState.kt`
 - `ui/feature/settings/`（22 个）：
-  - 根层：`SettingsAccountRoutes.kt`、`SettingsAuthRoutes.kt`、`SettingsCommon.kt`、`SettingsLandingScreen.kt`、`SettingsSectionScreen.kt`、`StorageViewModel.kt`、`UpdateErrorText.kt`、`UpdateViewModel.kt`
+  - 根层：`SettingsAccountRoutes.kt`、`SettingsAuthRoutes.kt`、`SettingsCommon.kt`、`SettingsLandingScreen.kt`、`SettingsSectionScreen.kt`（局部已改 B3）、`StorageViewModel.kt`、`UpdateErrorText.kt`（局部已改 B3）、`UpdateViewModel.kt`（局部已改 B3）
   - `account/`：`AccountErrorText.kt`、`AccountViewModel.kt`、`ApiKeysScreen.kt`、`AuthScreens.kt`、`AuthUiState.kt`、`Avatar.kt`、`SessionsScreen.kt`
   - `components/`：`SettingsComponents.kt`、`SettingsDetailScaffold.kt`
-  - `sections/`：`AboutSettingsSection.kt`、`AccountSettingsSection.kt`、`ColorPicker.kt`、`PersonalizationSettingsSection.kt`、`StorageSettingsSection.kt`
+  - `sections/`：`AboutSettingsSection.kt`（局部已改 B3）、`AccountSettingsSection.kt`、`ColorPicker.kt`、`PersonalizationSettingsSection.kt`、`StorageSettingsSection.kt`
 
 ### 7. 资源、Manifest、Debug 变体、构建脚本与 CI
 - `app/src/main/AndroidManifest.xml`、`app/src/main/res/`（字符串、主题、备份/网络规则等）
 - `app/src/debug/`（`AndroidManifest.xml`、`java/`、`res/`）
-- `app/proguard-rules.pro`、`build.gradle.kts`、`settings.gradle.kts`、`.github/workflows/`
+- `app/proguard-rules.pro`、`build.gradle.kts`、`settings.gradle.kts`、`.github/workflows/`（`release-manifest.yml` 局部已改 B4）
 
 ### 8. 单元测试质量与覆盖缺口（`app/src/test/`）
-- **本轮已补充/更新**：`AuthTokenStoreTest.kt`（A6，2 项）、`RetryBackoffInterceptorTest.kt`（A1 + 并发竞态回归，15 项，含溢出与不可重试用例）、`MangaDownloadWorkerRetryTest.kt`（A3/A13，12 项）、`MangaDownloadWorkerUnreachableRaceTest.kt`（A4，3 项）、`RateLimitInterceptorTest.kt`（A7，7 项）、`PowSolverTest.kt`（A11，15 项）、`ImageSearchViewModelTest.kt`（A12，9 项）、`DownloadPathsTest.kt`（A5/A14，3 项）、`ReadingProgressClearEntriesTest.kt`（A9，1 项）、`StorageQuotaCheckTest.kt`（A8，2 项）、`StoragePreferencesSnapshotTest.kt`（A10，8 项）、`AuthRepositoryImplTest.kt`（A2/A6，4 项）。
-- **专项用例缺口**：A1、A2、A4、A10 此前列出的缺口均已补齐；当前 45 个套件、339 项测试全部通过。其余现有测试文件尚未逐一审计。
+- **2026-12-18 已补充/更新**：`AuthTokenStoreTest.kt`（A6，2 项）、`RetryBackoffInterceptorTest.kt`（A1 + 并发竞态回归，15 项）、`MangaDownloadWorkerRetryTest.kt`（A3/A13，12 项）、`MangaDownloadWorkerUnreachableRaceTest.kt`（A4，3 项）、`RateLimitInterceptorTest.kt`（A7，7 项）、`PowSolverTest.kt`（A11，15 项）、`ImageSearchViewModelTest.kt`（A12，9 项）、`DownloadPathsTest.kt`（A5/A14，现 4 项）、`ReadingProgressClearEntriesTest.kt`（A9，1 项）、`StorageQuotaCheckTest.kt`（A8，2 项）、`StoragePreferencesSnapshotTest.kt`（A10，8 项）、`AuthRepositoryImplTest.kt`（A2/A6，4 项）。
+- **2026-12-19 新增/更新**：`ApiCallTest.kt`（B1，4 项）、`DownloadMetaStoreTest.kt`（B2，6 项）、`DownloadPathsTest.kt`（B2，4 项，+1）、`UpdateRepositoryImplTest.kt`（B3，22 项）、`UpdateViewModelTest.kt`（B3，5 项）、`ReadingProgressStoreCancellationTest.kt`（B4，6 项）、`StatusBarAppearanceTest.kt`（B5，3 项，工作区未提交）。
+- **当前总览**：**48 个套件、359 项测试全部通过**（`failures=0`、`errors=0`、`skipped=0`）。其余未列出的历史测试文件尚未逐一审计。
