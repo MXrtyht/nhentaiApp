@@ -2,6 +2,7 @@ package com.example.nhentai.domain.search
 
 import com.example.nhentai.domain.model.Tag
 import com.example.nhentai.domain.model.TagKind
+import java.util.Locale
 
 /**
  * Works out what to ask the tag autocomplete for, and what to write back.
@@ -64,11 +65,17 @@ object SuggestionQuery {
      *
      * A minus is part of the fragment, because it belongs to the token.
      */
+    private fun isInsideQuotes(text: String, endIndex: Int): Boolean {
+        var count = 0
+        for (i in 0 until endIndex) {
+            if (text[i] == '"') count++
+        }
+        return count % 2 == 1
+    }
+
     fun fragmentAt(text: String, caret: Int): String {
         val end = caret.coerceIn(0, text.length)
         if (end == 0) return ""
-
-        val prefix = text.substring(0, end)
 
         // An odd number of quotes before the caret means it is inside one. Counting
         // forward is the only way to know: the opening quote sits *before* the space
@@ -78,11 +85,14 @@ object SuggestionQuery {
         // colon is not consulted here: `tag:"big bre` and `"big bre` both yield the
         // value, and neither should carry the namespace or the quote character into
         // a request the endpoint matches by prefix.
-        if (prefix.count { it == '"' } % 2 == 1) {
-            return prefix.substring(prefix.lastIndexOf('"') + 1)
+        if (isInsideQuotes(text, end)) {
+            val openQuote = text.lastIndexOf('"', startIndex = end - 1)
+            return text.substring(openQuote + 1, end)
         }
 
-        return prefix.substring(prefix.indexOfLast { it.isWhitespace() } + 1)
+        var start = end
+        while (start > 0 && !text[start - 1].isWhitespace()) start--
+        return text.substring(start, end)
     }
 
     /**
@@ -91,10 +101,15 @@ object SuggestionQuery {
      * Distinct from the fragment: the fragment is the *value* a request is made
      * with, while a rewrite has to replace the namespace and any minus as well --
      * otherwise `artist:foot` would become `artist:artist:footaro`, and
-     * `tag:"big bre"` would become `tag: tag:"big breasts"`.
+     * `tag:"big bre"` would become `tag:"big tag:"big breasts"`.
      */
     private fun termStart(text: String, caret: Int): Int {
-        var i = caret.coerceIn(0, text.length)
+        val clamped = caret.coerceIn(0, text.length)
+        var i = clamped
+        if (isInsideQuotes(text, clamped)) {
+            val openQuote = text.lastIndexOf('"', startIndex = (clamped - 1).coerceAtLeast(0))
+            if (openQuote >= 0) i = openQuote
+        }
         while (i > 0 && !text[i - 1].isWhitespace()) i--
         return i
     }
@@ -109,7 +124,7 @@ object SuggestionQuery {
         val start = caret.coerceIn(0, text.length)
         if (start >= text.length) return text.length
 
-        if (text.substring(0, start).count { it == '"' } % 2 == 1) {
+        if (isInsideQuotes(text, start)) {
             val close = text.indexOf('"', startIndex = start)
             if (close >= 0) return close + 1
         }
@@ -153,7 +168,7 @@ object SuggestionQuery {
             return TagPrefix(type = null, query = value)
         }
 
-        val field = body.substring(0, colon).lowercase()
+        val field = body.substring(0, colon).lowercase(Locale.ROOT)
         if (field in NON_TAG_FIELDS) return null
 
         // A leading quote survives an unclosed value, so both ends are stripped
@@ -163,9 +178,7 @@ object SuggestionQuery {
 
         // An unrecognised namespace is still a plausible prefix (`foo:ba`), so it
         // keeps the value and simply offers every kind.
-        val type = TagKind.entries
-            .firstOrNull { it.apiValue == field }
-            ?.takeIf { it != TagKind.UNKNOWN }
+        val type = TagKind.fromApi(field).takeIf { it != TagKind.UNKNOWN }
 
         return TagPrefix(type = type, query = value)
     }
@@ -184,16 +197,17 @@ object SuggestionQuery {
      * cannot end up inserting a tag at a caret in blank space.
      */
     fun apply(text: String, caret: Int, tag: Tag): Applied? {
-        val fragment = fragmentAt(text, caret)
+        val safeCaret = caret.coerceIn(0, text.length)
+        val fragment = fragmentAt(text, safeCaret)
         if (fragment.isBlank()) return null
 
         // The minus is read from the whole term, not from the fragment: inside a
         // quoted value the fragment is the value alone, and `-tag:"a b|` would lose
         // the negation.
-        val negated = text.substring(termStart(text, caret), caret).startsWith("-")
+        val negated = text.substring(termStart(text, safeCaret), safeCaret).startsWith("-")
         val replacement = if (negated) "-${tag.toSearchQuery()}" else tag.toSearchQuery()
 
-        return splice(text, caret, replacement)
+        return splice(text, safeCaret, replacement)
     }
 
     /**

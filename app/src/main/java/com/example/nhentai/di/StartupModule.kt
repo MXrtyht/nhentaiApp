@@ -11,11 +11,13 @@ import com.example.nhentai.data.storage.StorageQuota
 import com.example.nhentai.domain.repository.AuthRepository
 import com.example.nhentai.domain.repository.UpdateRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -36,8 +38,11 @@ class AppStartup @Inject constructor(
     private val updateRepository: UpdateRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val initialized = AtomicBoolean(false)
 
     fun initialize() {
+        if (!initialized.compareAndSet(false, true)) return
+
         // Pre-warm Coil's SingletonImageLoader (including DiskCache journal open)
         // on Dispatchers.IO so the first AsyncImage on the main thread gets an
         // already-initialized loader rather than touching the cache journal on draw.
@@ -52,18 +57,24 @@ class AppStartup @Inject constructor(
         scope.launch { runCatching { updateRepository.clearDownloadedInstaller() } }
 
         scope.launch {
-            // 1. Render the cached account immediately. No network involved.
-            authRepository.restoreSession()
+            try {
+                // 1. Render the cached account immediately. No network involved.
+                authRepository.restoreSession()
 
-            // 2. Confirm it in the background, without blocking anything.
-            //
-            //    A 401 here means the stored credential is dead and moves the state
-            //    to Expired; a network failure is ignored, because being offline is
-            //    not evidence of anything and must not sign the user out. Skip the
-            //    request altogether when the device has no validated network so we
-            //    do not wake the radio or hit an avoidable timeout.
-            if (isNetworkAvailable()) {
-                authRepositoryImpl.refreshUser()
+                // 2. Confirm it in the background, without blocking anything.
+                //
+                //    A 401 here means the stored credential is dead and moves the state
+                //    to Expired; a network failure is ignored, because being offline is
+                //    not evidence of anything and must not sign the user out. Skip the
+                //    request altogether when the device has no validated network so we
+                //    do not wake the radio or hit an avoidable timeout.
+                if (isNetworkAvailable()) {
+                    authRepositoryImpl.refreshUser()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "startup session refresh failed", e)
             }
         }
 

@@ -1,5 +1,7 @@
 package com.example.nhentai.domain.search
 
+import java.util.Locale
+
 /**
  * Parses the nhentai search syntax into tokens the UI can colour and validate.
  *
@@ -183,7 +185,7 @@ object SearchQueryParser {
             return SearchToken(raw, range, negated, SearchTokenKind.Keyword)
         }
 
-        val field = body.substring(0, colon).lowercase()
+        val field = body.substring(0, colon).lowercase(Locale.ROOT)
         val value = body.substring(colon + 1)
 
         // `tag:"..."` -- the quotes are part of the value and the server wants
@@ -225,13 +227,18 @@ object SearchQueryParser {
                 raw, range, negated, SearchTokenKind.NumericFilter,
                 TokenValidity.Invalid(TokenError.NotANumber),
             )
+        val parsedValue = match.groupValues[2].toLongOrNull()
+            ?: return SearchToken(
+                raw, range, negated, SearchTokenKind.NumericFilter,
+                TokenValidity.Invalid(TokenError.NotANumber),
+            )
 
         return SearchToken(
             raw, range, negated, SearchTokenKind.NumericFilter,
             numeric = NumericCondition(
                 field = field,
                 operator = NumericOperator.from(match.groupValues[1]),
-                value = match.groupValues[2].toLongOrNull() ?: 0L,
+                value = parsedValue,
             ),
         )
     }
@@ -253,12 +260,17 @@ object SearchQueryParser {
                 raw, range, negated, SearchTokenKind.DateFilter,
                 TokenValidity.Invalid(TokenError.BadDateUnit),
             )
+        val parsedAmount = match.groupValues[2].toLongOrNull()
+            ?: return SearchToken(
+                raw, range, negated, SearchTokenKind.DateFilter,
+                TokenValidity.Invalid(TokenError.BadDateUnit),
+            )
 
         return SearchToken(
             raw, range, negated, SearchTokenKind.DateFilter,
             date = DateCondition(
                 operator = NumericOperator.from(match.groupValues[1]),
-                amount = match.groupValues[2].toLongOrNull() ?: 0L,
+                amount = parsedAmount,
                 unit = match.groupValues[3].first(),
             ),
         )
@@ -285,10 +297,10 @@ object SearchQueryParser {
      * nobody has made. Anyone adding one should start here.
      */
     fun completionsFor(input: String, caret: Int): List<String> {
-        if (caret > input.length) return emptyList()
+        if (caret !in 0..input.length) return emptyList()
 
-        val start = input.lastIndexOf(' ', startIndex = (caret - 1).coerceAtLeast(0))
-            .let { if (it == -1) 0 else it + 1 }
+        var start = caret
+        while (start > 0 && !input[start - 1].isWhitespace()) start--
         val fragment = input.substring(start, caret)
 
         // Nothing to complete once a value has begun, or after a minus.

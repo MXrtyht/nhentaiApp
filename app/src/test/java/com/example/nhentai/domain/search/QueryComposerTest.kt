@@ -127,4 +127,10 @@ class QueryComposerTest {
     fun `surrounding whitespace is not carried into the result`() {
         assertEquals("artist:foo language:chinese", compose("  artist:foo  ", chineseOnly))
     }
+
+    @Test
+    fun `blank languageValue contributes nothing`() {
+        val blankLang = FeedFilter(languageTagId = 1L, languageValue = "   ")
+        assertEquals("artist:foo", compose("artist:foo", blankLang))
+    }
 }

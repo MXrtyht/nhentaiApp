@@ -24,7 +24,7 @@ interface AuthRepository {
      */
     val authState: StateFlow<AuthState>
 
-    /** True when a user token is present, regardless of whether it still works. */
+    /** True when the current auth state is [AuthState.SignedIn]. */
     fun isSignedIn(): Boolean = authState.value is AuthState.SignedIn
 
     /**

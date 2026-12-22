@@ -1,10 +1,12 @@
 package com.example.nhentai.data.download
 
 import android.util.Log
+import com.example.nhentai.BuildConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -40,12 +42,14 @@ import javax.inject.Singleton
  * with backoff -- five seconds apiece, sixteen in total, for an answer that was
  * available after the first.
  *
- * OkHttp has no API for removing an interceptor, so the probe builds its client
- * from scratch, copying only what decides *whether a route exists*: the proxy and
- * the timeouts. Page downloads derive from `@Named("baseHttp")` with `User-Agent`
- * and shorter timeouts (without `RetryBackoffInterceptor`), because
- * `MangaDownloadWorker.fetchWithRetry` already owns the 3-attempt retry budget
- * and checks `isStopped` cleanly between attempts.
+ * OkHttp has no API for removing an interceptor, so the probe derives directly
+ * from `@Named("baseHttp")` (which carries no interceptors), sharing its
+ * connection pool, dispatcher and proxy while disabling connection-failure
+ * retries and applying short timeouts. Page downloads derive from
+ * `@Named("baseHttp")` with `User-Agent` and shorter timeouts (without
+ * `RetryBackoffInterceptor`), because `MangaDownloadWorker.fetchWithRetry`
+ * already owns the 3-attempt retry budget and checks `isStopped` cleanly
+ * between attempts.
  */
 @Singleton
 class ServerReachability @Inject constructor(
@@ -72,8 +76,9 @@ class ServerReachability @Inject constructor(
      * interceptors and disabling connection-failure retries.
      */
     private val probeClient: OkHttpClient = baseClient.newBuilder()
-        .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .connectTimeout(PROBE_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(PROBE_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .callTimeout(PROBE_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
 
@@ -88,7 +93,7 @@ class ServerReachability @Inject constructor(
             val original = chain.request()
             val request = if (original.header("User-Agent") == null) {
                 original.newBuilder()
-                    .header("User-Agent", com.example.nhentai.BuildConfig.USER_AGENT)
+                    .header("User-Agent", BuildConfig.USER_AGENT)
                     .build()
             } else {
                 original
@@ -109,8 +114,15 @@ class ServerReachability @Inject constructor(
      */
     private val probeUrl: String = baseUrl.trimEnd('/') + "/favicon.ico"
 
+    private val lastProbe = AtomicReference<CachedProbe?>(null)
+
+    private data class CachedProbe(
+        val reachable: Boolean,
+        val checkedAtNanos: Long,
+    )
+
     /**
-     * True when the server answers at all within [CONNECT_TIMEOUT_SECONDS].
+     * True when the server answers at all within [PROBE_CALL_TIMEOUT_SECONDS].
      *
      * Deliberately tolerant of the answer and intolerant of silence: any HTTP
      * status means the route exists, including 4xx and 5xx, and those are handled
@@ -118,28 +130,44 @@ class ServerReachability @Inject constructor(
      * any response returns false -- whatever the cause, since no cause is
      * distinguishable from here and none changes what happens next.
      *
+     * Results are cached briefly ([CACHE_TTL_NANOS]) so a repository pre-check
+     * followed immediately by the worker starting (or rapid taps on Download)
+     * do not fire redundant `HEAD /favicon.ico` probes back to back.
+     *
      * Blocking, so it belongs on a background dispatcher.
      */
-    fun isReachable(): Boolean = try {
-        val request = Request.Builder()
-            .url(probeUrl)
-            .head()
-            .build()
-        val startedAt = System.nanoTime()
-        probeClient.newCall(request).execute().use { response ->
-            Log.d(
-                TAG,
-                "probe answered ${response.code} in " +
-                    "${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)}ms",
-            )
+    fun isReachable(): Boolean {
+        val now = System.nanoTime()
+        lastProbe.get()?.let { cached ->
+            if (now - cached.checkedAtNanos in 0L until CACHE_TTL_NANOS) {
+                return cached.reachable
+            }
         }
-        true
-    } catch (e: IOException) {
-        Log.d(TAG, "probe failed: ${e.message}")
-        // Anything that is not a route failure (an unexpected exception type) is
-        // treated as reachable, so an unfamiliar error surfaces through the normal
-        // path instead of being silently swallowed here.
-        !e.isConnectivityFailure()
+
+        val reachable = try {
+            val request = Request.Builder()
+                .url(probeUrl)
+                .head()
+                .build()
+            val startedAt = System.nanoTime()
+            probeClient.newCall(request).execute().use { response ->
+                Log.d(
+                    TAG,
+                    "probe answered ${response.code} in " +
+                        "${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)}ms",
+                )
+            }
+            true
+        } catch (e: IOException) {
+            Log.d(TAG, "probe failed: ${e.message}")
+            // Anything that is not a route failure (an unexpected exception type) is
+            // treated as reachable, so an unfamiliar error surfaces through the normal
+            // path instead of being silently swallowed here.
+            !e.isConnectivityFailure()
+        }
+
+        lastProbe.set(CachedProbe(reachable = reachable, checkedAtNanos = System.nanoTime()))
+        return reachable
     }
 
     /** The client used for fetching pages: same proxy and pool, shorter timeouts, single-layer retry in worker. */
@@ -147,7 +175,11 @@ class ServerReachability @Inject constructor(
 
     private companion object {
         const val TAG = "ServerReachability"
+        const val PROBE_CONNECT_TIMEOUT_SECONDS = 5L
+        const val PROBE_READ_TIMEOUT_SECONDS = 5L
+        const val PROBE_CALL_TIMEOUT_SECONDS = 8L
         const val CONNECT_TIMEOUT_SECONDS = 5L
         const val READ_TIMEOUT_SECONDS = 20L
+        val CACHE_TTL_NANOS = TimeUnit.SECONDS.toNanos(5L)
     }
 }

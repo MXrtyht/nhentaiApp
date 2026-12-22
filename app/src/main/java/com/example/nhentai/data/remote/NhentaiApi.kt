@@ -29,7 +29,7 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 /**
- * Retrofit bindings for the read-only surface of the nhentai v2 API.
+ * Retrofit bindings for the nhentai v2 API (catalog, auth, favorites, keys, and tags).
  *
  * Every call is a suspend function so Retrofit dispatches on its own IO
  * dispatcher; repositories wrap the result in `Result` and map to domain models.
@@ -167,7 +167,7 @@ interface NhentaiApi {
     @GET("api/v2/search")
     suspend fun search(
         @Query("query") query: String,
-        @Query("sort") sort: String = GallerySort.DATE.value,
+        @Query("sort") sort: String = DEFAULT_SORT,
         @Query("page") page: Int = 1,
     ): PaginatedResponseDto<GalleryListItemDto>
 
@@ -220,6 +220,7 @@ interface NhentaiApi {
 
     companion object {
         const val DEFAULT_PER_PAGE = 25
+        const val DEFAULT_SORT = "date"
 
         /**
          * Everything the detail screen renders, in one request.
@@ -233,13 +234,4 @@ interface NhentaiApi {
          */
         const val DEFAULT_INCLUDE = "comments,related,favorite"
     }
-}
-
-/** `sort` values accepted by the gallery listing endpoints. */
-enum class GallerySort(val value: String) {
-    DATE("date"),
-    POPULAR("popular"),
-    POPULAR_TODAY("popular-today"),
-    POPULAR_WEEK("popular-week"),
-    POPULAR_MONTH("popular-month"),
 }

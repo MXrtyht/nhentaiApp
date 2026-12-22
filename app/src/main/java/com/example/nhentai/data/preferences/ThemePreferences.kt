@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -14,6 +15,7 @@ import com.example.nhentai.ui.theme.DefaultAccent
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 import javax.inject.Inject
@@ -107,6 +109,7 @@ class ThemePreferences @Inject constructor(
                 idleRefreshRateDropEnabled = if (rawHz == 0) true else rawIdleDrop,
             )
         }
+        .distinctUntilChanged()
 
     suspend fun setAccent(color: Color) {
         dataStore.edit { it[KEY_ACCENT] = color.toArgb() }
@@ -148,10 +151,8 @@ class ThemePreferences @Inject constructor(
     private companion object {
         val KEY_ACCENT = intPreferencesKey("accent_argb")
         val KEY_MODE = stringPreferencesKey("theme_mode")
-        val KEY_NEUTRAL_SURFACES = androidx.datastore.preferences.core
-            .booleanPreferencesKey("neutral_surfaces")
+        val KEY_NEUTRAL_SURFACES = booleanPreferencesKey("neutral_surfaces")
         val KEY_REFRESH_RATE_HZ = intPreferencesKey("preferred_refresh_rate_hz")
-        val KEY_IDLE_REFRESH_RATE_DROP = androidx.datastore.preferences.core
-            .booleanPreferencesKey("idle_refresh_rate_drop_enabled")
+        val KEY_IDLE_REFRESH_RATE_DROP = booleanPreferencesKey("idle_refresh_rate_drop_enabled")
     }
 }

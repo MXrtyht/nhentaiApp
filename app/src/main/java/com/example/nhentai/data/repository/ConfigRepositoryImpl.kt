@@ -33,10 +33,10 @@ class ConfigRepositoryImpl @Inject constructor(
                 val domain = dto.toDomain()
                 // Only adopt a config that actually carries hosts; an empty list
                 // from a misbehaving edge would otherwise break every image.
-                if (domain.hasImageServers && domain.hasThumbServers) {
+                if (domain.hasImageServers && domain.hasThumbServers && _cdnConfig.value != domain) {
                     _cdnConfig.value = domain
+                    imageUrlBuilderProvider.invalidate()
                 }
-                imageUrlBuilderProvider.invalidate()
                 _cdnConfig.value
             }
 }

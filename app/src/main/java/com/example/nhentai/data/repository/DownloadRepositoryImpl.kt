@@ -9,6 +9,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.WorkQuery
 import androidx.work.workDataOf
 import com.example.nhentai.data.download.DownloadEvent
 import com.example.nhentai.data.download.DownloadEvents
@@ -26,15 +27,16 @@ import com.example.nhentai.data.preferences.ReadingProgressStore
 import com.example.nhentai.data.preferences.StoragePreferences
 import com.example.nhentai.data.storage.QuotaCheck
 import com.example.nhentai.data.storage.StorageQuota
-import com.example.nhentai.data.repository.ImageUrlBuilderProvider
 import com.example.nhentai.domain.model.DownloadProgress
 import com.example.nhentai.domain.model.DownloadedGallery
 import com.example.nhentai.domain.model.DownloadedTag
 import com.example.nhentai.domain.model.TagKind
 import com.example.nhentai.domain.repository.DownloadRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -92,7 +94,10 @@ class DownloadRepositoryImpl @Inject constructor(
      * while nothing is listening be delivered to the next subscriber instead of
      * being dropped.
      */
-    private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    private val changes = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
 
     /**
      * Every gallery on disk, finished ones first and then whatever is resumable.
@@ -144,6 +149,15 @@ class DownloadRepositoryImpl @Inject constructor(
             .mapNotNull { dir ->
                 val galleryId = dir.name.toLongOrNull() ?: return@mapNotNull null
 
+                // Fast path for completed galleries: trust persisted `.meta.json`
+                // counts/size (matching `diskUsageSummaryBlocking`) and only pick
+                // the lowest page filename for the cover without stat()ing every page.
+                val meta = metaStore.readNow(galleryId)
+                if (meta != null && meta.completedAtEpochSeconds > 0L && meta.totalBytes > 0L) {
+                    val cover = firstPageFileByName(dir) ?: return@mapNotNull null
+                    return@mapNotNull meta.toDomain(cover, meta.downloadedPages)
+                }
+
                 val pagesMap = paths.existingPages(galleryId)
                 var onDisk = 0
                 var cover: File? = null
@@ -163,11 +177,6 @@ class DownloadRepositoryImpl @Inject constructor(
                 }
                 if (onDisk == 0) return@mapNotNull null
 
-                // The metadata is preferred when present -- it carries the title,
-                // the page count and the tags, none of which can be recovered from
-                // the files. Without it the folder is still shown, described by the
-                // only things it can say about itself.
-                val meta = metaStore.readNow(galleryId)
                 if (meta != null) {
                     meta.toDomain(cover, onDisk)
                 } else {
@@ -306,13 +315,14 @@ class DownloadRepositoryImpl @Inject constructor(
             // that found work in progress and cancelled by one that found none, so an
             // idle screen issues no queries at all.
             var heartbeat: Job? = null
+            var heartbeatIntervalMs = 0L
 
             // `for (ignored in reloads)` would warn about an unused binding; the
             // channel carries no value, only the fact that a reload is due.
             while (true) {
                 reloads.receive()
                 val running = runningCoordinatorIds()
-                val runningIds = running.mapTo(HashSet()) { (id, _) -> id }
+                val runningIds = running.mapTo(HashSet()) { it.galleryId }
 
                 // A gallery that has stopped running has either finished or given up;
                 // either way it now has metadata to read. This is checked here rather
@@ -322,17 +332,27 @@ class DownloadRepositoryImpl @Inject constructor(
                 }
                 lastRunningIds = runningIds
 
-                send(running.mapNotNull { (id, info) -> progressFor(id, info) })
+                send(running.mapNotNull { entry -> progressFor(entry.galleryId, entry.info) })
 
-                // Start or stop the ticker to match what was just found.
+                // Start, tune, or stop the ticker to match what was just found.
                 if (runningIds.isEmpty()) {
                     heartbeat?.cancel()
                     heartbeat = null
-                } else if (heartbeat?.isActive != true) {
-                    heartbeat = launch {
-                        while (true) {
-                            delay(POLL_INTERVAL_MS)
-                            reloads.send(Unit)
+                    heartbeatIntervalMs = 0L
+                } else {
+                    val desiredIntervalMs = if (running.any { it.state == WorkInfo.State.RUNNING }) {
+                        POLL_INTERVAL_MS
+                    } else {
+                        QUEUED_POLL_INTERVAL_MS
+                    }
+                    if (heartbeat?.isActive != true || heartbeatIntervalMs != desiredIntervalMs) {
+                        heartbeat?.cancel()
+                        heartbeatIntervalMs = desiredIntervalMs
+                        heartbeat = launch {
+                            while (true) {
+                                delay(desiredIntervalMs)
+                                reloads.send(Unit)
+                            }
                         }
                     }
                 }
@@ -351,6 +371,13 @@ class DownloadRepositoryImpl @Inject constructor(
     override suspend fun download(galleryId: Long, restart: Boolean): Result<Unit> =
         withContext(Dispatchers.IO) {
         if (isCompleteOnDisk(galleryId)) {
+            return@withContext Result.success(Unit)
+        }
+
+        // Short-circuit duplicate requests when a coordinator is already active
+        // so double-taps do not re-probe reachability, clear Coil's cache via
+        // quota checks, or emit duplicate Started notices.
+        if (!restart && isCoordinatorActive(galleryId)) {
             return@withContext Result.success(Unit)
         }
 
@@ -480,22 +507,29 @@ class DownloadRepositoryImpl @Inject constructor(
     }
 
     override suspend fun cancel(galleryId: Long): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             cancelAndAwait(galleryId)
             // Remove the pages too: a cancelled download that leaves half a folder
             // behind would be resumed by the next attempt, which is not what the
             // user asked for.
-            paths.deleteGallery(galleryId)
+            if (!paths.deleteGallery(galleryId)) {
+                Log.w(TAG, "could not delete gallery $galleryId after cancel")
+            }
             notifyDiskChanged()
             // Announced so a queued "started" notice does not stand as the last
             // word on a download the user stopped. Worded as something that
             // happened rather than as a fault -- see [DownloadEvent.Cancelled].
             events.emit(DownloadEvent.Cancelled(galleryId))
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
         }
     }
 
     override suspend fun delete(galleryId: Long): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             cancelAndAwait(galleryId)
             if (!paths.deleteGallery(galleryId)) error("could not delete gallery $galleryId")
             // The remembered page goes with the folder: it describes a gallery that
@@ -505,6 +539,11 @@ class DownloadRepositoryImpl @Inject constructor(
             // Announce it rather than waiting for the heartbeat: the card should
             // leave the grid as the finger lifts.
             notifyDiskChanged()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
         }
     }
 
@@ -515,24 +554,36 @@ class DownloadRepositoryImpl @Inject constructor(
     /**
      * Deletes every download.
      *
-     * Each gallery goes through the same cancellation and forgetting as a single
-     * delete, so a download in flight is stopped rather than left writing into a
-     * folder that is being removed.
+     * Cancels both on-disk galleries and any active WorkManager coordinators
+     * (including `ENQUEUED` ones that have not created a folder yet), removes
+     * folders, and forgets reading progress in a single DataStore transaction.
      */
     override suspend fun deleteAll(): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val ids = paths.root.listFiles()
+        try {
+            val diskIds = paths.root.listFiles()
                 .orEmpty()
                 .filter { it.isDirectory }
                 .mapNotNull { it.name.toLongOrNull() }
-
-            ids.forEach { id ->
-                cancelAndAwait(id)
-                paths.deleteGallery(id)
-                readingProgress.forget(id)
+            val activeIds = runningCoordinatorIds().map { it.galleryId }
+            val allIds = LinkedHashSet<Long>(diskIds.size + activeIds.size).apply {
+                addAll(diskIds)
+                addAll(activeIds)
             }
 
+            allIds.forEach { id -> cancelAndAwait(id) }
+            diskIds.forEach { id ->
+                if (!paths.deleteGallery(id)) {
+                    Log.w(TAG, "could not delete gallery $id during deleteAll")
+                }
+            }
+            readingProgress.forgetAll(allIds)
+
             notifyDiskChanged()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
         }
     }
 
@@ -651,14 +702,38 @@ class DownloadRepositoryImpl @Inject constructor(
      * for all of them at once -- WorkManager has no way to enumerate unique-work
      * names, and reconstructing the set in memory is what broke before.
      */
-    private fun runningCoordinatorIds(): List<Pair<Long, CoordinatorInfo?>> {
+    private fun firstPageFileByName(dir: File): File? {
+        val files = dir.listFiles() ?: return null
+        var lowestNumber = Int.MAX_VALUE
+        var best: File? = null
+        for (file in files) {
+            if (!file.isFile || file.name.startsWith(".") || paths.isTransientFile(file)) continue
+            val number = file.nameWithoutExtension.toIntOrNull() ?: continue
+            if (number < lowestNumber) {
+                lowestNumber = number
+                best = file
+            }
+        }
+        return best
+    }
+
+    private fun isCoordinatorActive(galleryId: Long): Boolean =
+        runCatching {
+            workManager.getWorkInfosForUniqueWork(coordinatorName(galleryId))
+                .get()
+                .any { !it.state.isFinished }
+        }.getOrDefault(false)
+
+    private fun runningCoordinatorIds(): List<ActiveCoordinator> {
+        val query = WorkQuery.Builder
+            .fromTags(listOf(DOWNLOAD_TAG))
+            .addStates(ACTIVE_WORK_STATES)
+            .build()
         val infos = runCatching {
-            workManager.getWorkInfosByTag(DOWNLOAD_TAG).get()
+            workManager.getWorkInfos(query).get()
         }.getOrNull().orEmpty()
 
         return infos.mapNotNull { info ->
-            // A finished request stays in WorkManager until it is pruned, and a
-            // completed gallery belongs in the saved list, not the progress list.
             if (info.state.isFinished) return@mapNotNull null
 
             // The id is in the progress while the worker runs, and in the tag as
@@ -673,7 +748,7 @@ class DownloadRepositoryImpl @Inject constructor(
                 }
                 ?: return@mapNotNull null
 
-            galleryId to readCoordinatorInfo(info)
+            ActiveCoordinator(galleryId, info.state, readCoordinatorInfo(info))
         }
     }
 
@@ -716,6 +791,12 @@ class DownloadRepositoryImpl @Inject constructor(
         }.getOrDefault("")
     }
 
+    private data class ActiveCoordinator(
+        val galleryId: Long,
+        val state: WorkInfo.State,
+        val info: CoordinatorInfo?,
+    )
+
     /** What a running coordinator knows about its gallery. */
     private data class CoordinatorInfo(
         val pageCount: Int,
@@ -750,6 +831,13 @@ class DownloadRepositoryImpl @Inject constructor(
          * ring on the card should track the transfer, and the call is cheap.
          */
         const val POLL_INTERVAL_MS = 500L
+        const val QUEUED_POLL_INTERVAL_MS = 2_000L
+
+        val ACTIVE_WORK_STATES = listOf(
+            WorkInfo.State.ENQUEUED,
+            WorkInfo.State.RUNNING,
+            WorkInfo.State.BLOCKED,
+        )
 
         /**
          * How long to wait for a cancelled worker to actually stop.

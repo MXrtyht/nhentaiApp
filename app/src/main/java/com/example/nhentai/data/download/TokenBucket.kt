@@ -29,6 +29,12 @@ class TokenBucket(
     private val permitsPerSecond: Int,
 ) {
 
+    init {
+        require(permitsPerSecond > 0) { "permitsPerSecond must be positive, got $permitsPerSecond" }
+    }
+
+    private val intervalNanos: Long = (NANOS_PER_SECOND / permitsPerSecond).coerceAtLeast(1L)
+
     private val mutex = Mutex()
 
     /**
@@ -38,6 +44,7 @@ class TokenBucket(
      * read-modify-write has to be atomic as a whole, not field by field.
      */
     private var nextFreeAtNanos: Long = 0L
+    private var initialized: Boolean = false
 
     /** Waits until this caller's turn, then returns. */
     suspend fun acquire() {
@@ -45,12 +52,20 @@ class TokenBucket(
             val now = System.nanoTime()
             // Never schedule into the past: if the bucket has been idle, the next
             // request goes immediately rather than banking unused permits.
-            val slot = maxOf(now, nextFreeAtNanos)
-            nextFreeAtNanos = slot + NANOS_PER_SECOND / permitsPerSecond
-            (slot - now) / NANOS_PER_MILLI
+            // Compare via signed difference so arbitrary/negative nanoTime origins
+            // and wraparound stay safe.
+            val slot = if (initialized && (nextFreeAtNanos - now) > 0L) {
+                nextFreeAtNanos
+            } else {
+                now
+            }
+            initialized = true
+            nextFreeAtNanos = slot + intervalNanos
+            val remainingNanos = slot - now
+            if (remainingNanos > 0L) remainingNanos / NANOS_PER_MILLI else 0L
         }
 
-        if (waitMillis > 0) delay(waitMillis)
+        if (waitMillis > 0L) delay(waitMillis)
     }
 
     private companion object {

@@ -47,7 +47,7 @@ fun GalleryListItemDto.toDomain(images: ImageUrlBuilder): Gallery = Gallery(
 fun GalleryDetailDto.toDomain(images: ImageUrlBuilder): GalleryDetail = GalleryDetail(
     id = id,
     mediaId = mediaId,
-    title = title.english.ifBlank { title.pretty },
+    title = title.english.ifBlank { title.pretty.ifBlank { title.japanese.orEmpty() } },
     japaneseTitle = title.japanese,
     prettyTitle = title.pretty,
     coverUrl = images.coverUrl(mediaId = mediaId, coverPath = cover.path),
@@ -58,7 +58,7 @@ fun GalleryDetailDto.toDomain(images: ImageUrlBuilder): GalleryDetail = GalleryD
     uploadDateEpochSeconds = uploadDate,
     pageCount = numPages,
     favoriteCount = numFavorites,
-    pages = pages.map { it.toDomain(mediaId, images) },
+    pages = pages.map { it.toDomain(mediaId, images) }.sortedByNumberIfNeeded(),
     tags = tags.map { it.toDomain() },
     isFavorited = isFavorited,
     comments = comments?.map { it.toDomain() },
@@ -104,3 +104,10 @@ fun <Dto, Domain> PaginatedResponseDto<Dto>.toDomain(
     totalPages = numPages,
     total = total,
 )
+
+private fun List<GalleryPage>.sortedByNumberIfNeeded(): List<GalleryPage> {
+    for (i in 1 until size) {
+        if (this[i].number < this[i - 1].number) return sortedBy { it.number }
+    }
+    return this
+}

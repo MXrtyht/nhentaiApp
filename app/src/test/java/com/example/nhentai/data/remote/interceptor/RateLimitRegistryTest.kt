@@ -65,6 +65,13 @@ class RateLimitRegistryTest {
         assertEquals("/api/v2/search", RateLimitRegistry.normalize("/api/v2/search?query=x"))
         assertEquals("/api/v2/galleries", RateLimitRegistry.normalize("/api/v2/galleries/"))
         assertEquals("/", RateLimitRegistry.normalize("/"))
+        assertEquals("/", RateLimitRegistry.normalize("///"))
+    }
+
+    @Test
+    fun `gallery favorite action uses favorite budget when authenticated`() {
+        val rule = RateLimitRegistry.ruleFor("/api/v2/galleries/123456/favorite", authenticated = true)
+        assertEquals(15, rule.permits)
     }
 
     private companion object {

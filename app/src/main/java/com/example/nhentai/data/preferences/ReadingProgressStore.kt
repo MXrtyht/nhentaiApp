@@ -139,6 +139,14 @@ class ReadingProgressStore @Inject constructor(
         dataStore.edit { prefs -> prefs.remove(prefKey(galleryId)) }
     }
 
+    /** Forgets multiple galleries in a single DataStore transaction. */
+    suspend fun forgetAll(galleryIds: Collection<Long>) {
+        if (galleryIds.isEmpty()) return
+        dataStore.edit { prefs ->
+            galleryIds.forEach { id -> prefs.remove(prefKey(id)) }
+        }
+    }
+
     /**
      * Forgets every gallery.
      *

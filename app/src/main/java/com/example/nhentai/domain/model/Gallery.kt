@@ -42,7 +42,11 @@ data class Gallery(
      * *inverse* (width/height); mixing the two silently inverts the layout.
      */
     val heightToWidthRatio: Float
-        get() = if (thumbnailWidth > 0) thumbnailHeight.toFloat() / thumbnailWidth else 1.4f
+        get() = if (thumbnailWidth > 0 && thumbnailHeight > 0) {
+            thumbnailHeight.toFloat() / thumbnailWidth
+        } else {
+            1.4f
+        }
 }
 
 /** Domain model for a fully loaded gallery detail. */
@@ -92,5 +96,5 @@ data class GalleryPage(
      * `Modifier.aspectRatio` takes; see [com.example.nhentai.ui.feature.reader.wordAspectRatio].
      */
     val heightToWidthRatio: Float
-        get() = if (width > 0) height.toFloat() / width else 1.4f
+        get() = if (width > 0 && height > 0) height.toFloat() / width else 1.4f
 }

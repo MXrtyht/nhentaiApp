@@ -41,8 +41,8 @@ interface DownloadRepository {
      *
      * @param restart true to replace any existing request for this gallery instead
      *   of leaving it alone. This is what makes a resumable card's play button work
-     *   when the previous request is wedged -- see [download] in the
-     *   implementation for why "leave it alone" is not enough on its own.
+     *   when the previous request is wedged -- see `DownloadRepositoryImpl.download`
+     *   for why "leave it alone" is not enough on its own.
      */
     suspend fun download(galleryId: Long, restart: Boolean = false): Result<Unit>
 

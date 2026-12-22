@@ -1,5 +1,7 @@
 package com.example.nhentai.domain.model
 
+import java.util.Locale
+
 /**
  * A gallery's language, resolved from the ids of its `language:*` tags.
  *
@@ -55,7 +57,7 @@ enum class Language(
     val flag: String?
         get() = regionCode?.takeIf { it.length == 2 }?.let { region ->
             buildString {
-                region.uppercase().forEach { char -> appendCodePoint(0x1F1E6 + (char - 'A')) }
+                region.uppercase(Locale.ROOT).forEach { char -> appendCodePoint(0x1F1E6 + (char - 'A')) }
             }
         }
 

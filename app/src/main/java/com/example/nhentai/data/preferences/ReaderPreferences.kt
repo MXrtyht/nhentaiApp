@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 import javax.inject.Inject
@@ -91,11 +92,12 @@ class ReaderPreferences @Inject constructor(
         }
         .map { prefs ->
             ReaderSettings(
-                prefetchPageCount = prefs[KEY_PREFETCH_COUNT] ?: 1,
+                prefetchPageCount = (prefs[KEY_PREFETCH_COUNT] ?: 1).coerceIn(MIN_PREFETCH, MAX_PREFETCH),
                 dimEnabled = prefs[KEY_DIM_ENABLED] ?: false,
                 showSearchFilter = prefs[KEY_SHOW_SEARCH_FILTER] ?: true,
             )
         }
+        .distinctUntilChanged()
 
     suspend fun setPrefetchPageCount(count: Int) {
         dataStore.edit { it[KEY_PREFETCH_COUNT] = count.coerceIn(MIN_PREFETCH, MAX_PREFETCH) }

@@ -4,8 +4,6 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.hardware.display.DisplayManager
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.Display
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
@@ -68,6 +66,7 @@ class MainActivity : ComponentActivity() {
     private var latestIdleRefreshRateDropEnabled: Boolean = true
     private var isReaderActive: Boolean = false
     private var activeModeId: Int = SYSTEM_DEFAULT_MODE_ID
+    private var lastAppliedModeId: Int = UNKNOWN_MODE_ID
     private var isDynamicIdleDropActive: Boolean = false
     private var idleRevertJob: Job? = null
     private var idleRevertDelayMs = -1L
@@ -174,12 +173,13 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         (getSystemService(DISPLAY_SERVICE) as? DisplayManager)?.registerDisplayListener(
             displayListener,
-            Handler(Looper.getMainLooper()),
+            null,
         )
     }
 
     override fun onResume() {
         super.onResume()
+        lastAppliedModeId = UNKNOWN_MODE_ID
         configureRefreshRate(
             targetHz = latestPreferredRefreshRateHz,
             idleDropEnabled = latestIdleRefreshRateDropEnabled,
@@ -187,6 +187,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        isDynamicIdleDropActive = false
+        idleRevertDelayMs = -1L
         idleRevertJob?.cancel()
         idleRevertJob = null
         applyDisplayModeId(SYSTEM_DEFAULT_MODE_ID)
@@ -241,7 +243,9 @@ class MainActivity : ComponentActivity() {
      * page viewing yields back to low refresh rate promptly after each turn/zoom.
      */
     private fun notifyUserInteraction() {
-        if (!isDynamicIdleDropActive) return
+        if (!isDynamicIdleDropActive || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            return
+        }
         lastUserInteractionNanos = System.nanoTime()
         applyDisplayModeId(activeModeId)
 
@@ -343,11 +347,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyDisplayModeId(targetModeId: Int) {
+        if (lastAppliedModeId == targetModeId) return
         val params = window.attributes
         if (params.preferredDisplayModeId != targetModeId) {
             params.preferredDisplayModeId = targetModeId
             window.attributes = params
         }
+        lastAppliedModeId = targetModeId
     }
 
     private data class DisplayConfigSnapshot(
@@ -367,5 +373,6 @@ class MainActivity : ComponentActivity() {
     private companion object {
         /** Requests system-managed dynamic refresh-rate scheduling. */
         const val SYSTEM_DEFAULT_MODE_ID = 0
+        const val UNKNOWN_MODE_ID = -1
     }
 }

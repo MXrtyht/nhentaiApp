@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 /**
  * Covers the query grammar.
@@ -191,5 +192,35 @@ class SearchQueryParserTest {
     @Test
     fun `completions ignore a negated fragment`() {
         assertTrue(SearchQueryParser.completionsFor("-art", 4).isEmpty())
+    }
+
+    @Test
+    fun `completions handle negative caret and non-space whitespace`() {
+        assertTrue(SearchQueryParser.completionsFor("art", -1).isEmpty())
+        assertTrue(SearchQueryParser.completionsFor("cat\tpa", 6).contains("pages:"))
+    }
+
+    @Test
+    fun `overflowing numeric and date filters are marked invalid`() {
+        val numeric = SearchQueryParser.parse("pages:999999999999999999999999999")
+        assertFalse(numeric.isValid)
+        assertTrue(numeric.errors.contains(TokenError.NotANumber))
+
+        val date = SearchQueryParser.parse("uploaded:<999999999999999999999999999d")
+        assertFalse(date.isValid)
+        assertTrue(date.errors.contains(TokenError.BadDateUnit))
+    }
+
+    @Test
+    fun `uppercase filter names match under Turkish locale`() {
+        val previous = Locale.getDefault()
+        Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+        try {
+            val result = SearchQueryParser.parse("TITLE:\"hello\"")
+            assertEquals(SearchTokenKind.Filter, result.tokens.single().kind)
+            assertTrue(result.isValid)
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 }

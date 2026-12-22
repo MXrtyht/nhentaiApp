@@ -16,6 +16,8 @@ data class UpdateInfo(
     val sizeBytes: Long,
     /** Release notes, markdown source. May be blank. */
     val notes: String,
+    /** Optional expected SHA-256 hex digest of the APK asset when supplied by the publisher. */
+    val sha256: String? = null,
 ) {
     /** Parsed form of [versionName], for comparison against the running build. */
     val version: Semver get() = Semver.parse(versionName)
@@ -71,9 +73,10 @@ data class Semver(
             val numeric = trimmed.substringBefore('-').substringBefore('+')
 
             val parts = numeric.split('.')
-            val major = parts.getOrNull(0)?.toIntOrNull() ?: return UNKNOWN
+            val major = parts.getOrNull(0)?.toIntOrNull()?.takeIf { it >= 0 } ?: return UNKNOWN
             val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
             val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
+            if (minor < 0 || patch < 0) return UNKNOWN
 
             return Semver(major, minor, patch)
         }

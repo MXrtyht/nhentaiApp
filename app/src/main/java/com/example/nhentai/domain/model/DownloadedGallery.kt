@@ -85,7 +85,7 @@ data class DownloadProgress(
 ) {
     /** 0f..1f, or 0f when the page count is not known yet. */
     val fraction: Float
-        get() = if (pageCount > 0) downloadedPages.toFloat() / pageCount else 0f
+        get() = if (pageCount > 0) (downloadedPages.toFloat() / pageCount).coerceIn(0f, 1f) else 0f
 
     /** True once the coordinator has told us how many pages to expect. */
     val isCountKnown: Boolean get() = pageCount > 0

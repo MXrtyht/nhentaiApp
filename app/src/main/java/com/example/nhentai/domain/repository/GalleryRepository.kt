@@ -9,9 +9,9 @@ import com.example.nhentai.domain.model.TagKind
 /**
  * Read/write access to galleries, tags and favourites.
  *
- * Every method returns [Result] rather than throwing: callers render
- * [com.example.nhentai.data.remote.ApiException] variants to decide between
- * "no network", "rate limited, retry in 12s" and "not found".
+ * Every method returns [Result] rather than throwing: callers inspect the
+ * failure exception variants to decide between "no network", "rate limited,
+ * retry in 12s" and "not found".
  */
 interface GalleryRepository {
 

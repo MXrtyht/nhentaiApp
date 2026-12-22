@@ -1,6 +1,7 @@
 package com.example.nhentai.domain.search
 
 import com.example.nhentai.domain.model.FeedFilter
+import java.util.Locale
 
 /**
  * Folds the filter panel's conditions into whatever the user typed.
@@ -59,7 +60,7 @@ object QueryComposer {
 
         // Each group is added only when the typed query says nothing about it.
         if (filter.languageTagId != null && FIELD_LANGUAGE !in claimed) {
-            filter.languageValue?.let { parts += "language:$it" }
+            filter.languageValue?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += "language:$it" }
         }
         if (filter.pages != null && FIELD_PAGES !in claimed) {
             filter.pages.takeIf { it.isComplete }?.let { parts += it.toSearchTerm() }
@@ -91,7 +92,7 @@ object QueryComposer {
                 // `artist:foo` -- the field is the part before the colon.
                 SearchTokenKind.Filter -> token.text
                     .substringBefore(':')
-                    .lowercase()
+                    .lowercase(Locale.ROOT)
                     .takeIf { it.isNotEmpty() }
 
                 // `pages:>10` -- the parser has already split out the field.

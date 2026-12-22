@@ -51,10 +51,22 @@ class UpdatePackageStore @Inject constructor(
         File(directory, "update-${sanitizeVersion(versionName)}.apk.part")
 
     private fun sanitizeVersion(versionName: String): String =
-        versionName.trim().replace(Regex("[^A-Za-z0-9._+-]"), "_").ifBlank { "unknown" }
+        versionName.trim().replace(UNSAFE_VERSION_CHARS, "_").ifBlank { "unknown" }
 
-    /** Ensures [directory] exists, returning it. */
-    fun ensureDirectory(): File = directory.apply { if (!exists()) mkdirs() }
+    /** Ensures [directory] exists and is a directory, returning it. */
+    fun ensureDirectory(): File {
+        val dir = directory
+        if (dir.exists()) {
+            if (!dir.isDirectory) {
+                throw java.io.IOException("Update path is not a directory: ${dir.absolutePath}")
+            }
+            return dir
+        }
+        if (!dir.mkdirs() && !dir.isDirectory) {
+            throw java.io.IOException("Could not create update directory: ${dir.absolutePath}")
+        }
+        return dir
+    }
 
     /**
      * A content URI the system installer can read.
@@ -84,5 +96,6 @@ class UpdatePackageStore @Inject constructor(
 
     private companion object {
         const val DIRECTORY_NAME = "updates"
+        val UNSAFE_VERSION_CHARS = Regex("[^A-Za-z0-9._+-]")
     }
 }

@@ -665,4 +665,89 @@ class UpdateRepositoryImplTest {
         assertTrue(progress.last() is InstallProgress.NeedsInstallPermission)
         assertTrue(File(tempDir, "updates/update-99.0.0.apk").exists())
     }
+
+    @Test
+    fun `downloadAndInstall rejects non-APK JSON response and verifies optional sha256`() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody("""{"error":"blocked"}"""),
+        )
+        val jsonUpdate = UpdateInfo(
+            versionName = "99.0.1",
+            downloadUrl = server.url("/app.apk").toString(),
+            sizeBytes = 19L,
+            notes = "",
+        )
+        val jsonFailure = runCatching { repository.downloadAndInstall(jsonUpdate).toList() }.exceptionOrNull()
+        assertTrue("Expected Serialization, got $jsonFailure", jsonFailure is ApiException.Serialization)
+
+        val payload = "verified-apk-bytes"
+        val expectedSha = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(payload.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/vnd.android.package-archive")
+                .setBody(payload),
+        )
+        val badShaUpdate = jsonUpdate.copy(
+            versionName = "99.0.2",
+            sizeBytes = payload.length.toLong(),
+            sha256 = "0".repeat(64),
+        )
+        val shaFailure = runCatching { repository.downloadAndInstall(badShaUpdate).toList() }.exceptionOrNull()
+        assertTrue("Expected Serialization on sha256 mismatch, got $shaFailure", shaFailure is ApiException.Serialization)
+        assertFalse(File(tempDir, "updates/update-99.0.2.apk").exists())
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/vnd.android.package-archive")
+                .setBody(payload),
+        )
+        val goodShaUpdate = badShaUpdate.copy(versionName = "99.0.3", sha256 = expectedSha)
+        val progress = repository.downloadAndInstall(goodShaUpdate).toList()
+        assertTrue(progress.last() is InstallProgress.NeedsInstallPermission)
+        assertTrue(File(tempDir, "updates/update-99.0.3.apk").exists())
+    }
+
+    @Test
+    fun `checkForUpdate rejects untrusted HTTPS download host`() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "versionName": "99.0.0",
+                      "downloadUrl": "https://evil.example.com/app.apk",
+                      "sizeBytes": 100
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        server.enqueue(MockResponse().setResponseCode(404))
+
+        val error = repository.checkForUpdate().exceptionOrNull()
+        assertTrue("Expected NotFound after manifest host rejection, got $error", error is ApiException.NotFound)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `mapGitHubHttpError ignores negative X-RateLimit-Reset values`() {
+        val error = mapGitHubHttpError(
+            code = 403,
+            retryAfterHeader = null,
+            rateLimitRemainingHeader = "0",
+            rateLimitResetHeader = Long.MIN_VALUE.toString(),
+            bodyMessage = "API rate limit exceeded",
+            nowEpochSeconds = 1000L,
+        )
+        assertTrue(error is ApiException.RateLimited)
+        assertNull((error as ApiException.RateLimited).retryAfterSeconds)
+    }
 }

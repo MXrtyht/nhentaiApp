@@ -183,4 +183,25 @@ class DtoSerializationTest {
         assertTrue(parsed.favorited)
         assertNull(parsed.numFavorites)
     }
+
+    @Test
+    fun `auth dto toString redacts secrets`() {
+        val tokenText = TokenResponseDto(
+            accessToken = "super-secret-access",
+            refreshToken = "super-secret-refresh",
+            user = UserInfoDto(id = 1L, username = "alice"),
+        ).toString()
+        assertTrue(!tokenText.contains("super-secret-access"))
+        assertTrue(!tokenText.contains("super-secret-refresh"))
+
+        val loginText = LoginRequestDto(
+            username = "alice",
+            password = "my-password",
+            powChallenge = "c",
+            powNonce = "n",
+            captchaResponse = "cap-token",
+        ).toString()
+        assertTrue(!loginText.contains("my-password"))
+        assertTrue(!loginText.contains("cap-token"))
+    }
 }

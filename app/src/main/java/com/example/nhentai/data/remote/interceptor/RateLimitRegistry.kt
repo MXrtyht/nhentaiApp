@@ -51,8 +51,7 @@ internal object RateLimitRegistry {
         match { it == "/api/v2/search" } to RateLimitRule(permits = 10, windowMillis = MINUTE),
 
         match { it == "/api/v2/galleries" } to RateLimitRule(permits = 15, windowMillis = MINUTE),
-        match { it.startsWith("/api/v2/galleries/") && it.count { c -> c == '/' } == 4 } to
-            RateLimitRule(permits = 20, windowMillis = MINUTE),
+        match(::isGalleryDetailPath) to RateLimitRule(permits = 20, windowMillis = MINUTE),
         match { it == "/api/v2/tags/search" } to RateLimitRule(permits = 30, windowMillis = MINUTE),
 
         // Auth endpoints have their own windows; these are the ones a client can
@@ -72,8 +71,8 @@ internal object RateLimitRegistry {
     private val AUTHENTICATED: List<Pair<(String) -> Boolean, RateLimitRule>> = listOf(
         match { it == "/api/v2/search" } to RateLimitRule(permits = 20, windowMillis = MINUTE),
         match { it == "/api/v2/galleries" } to RateLimitRule(permits = 30, windowMillis = MINUTE),
-        match { it.startsWith("/api/v2/galleries/") && it.count { c -> c == '/' } == 4 } to
-            RateLimitRule(permits = 45, windowMillis = MINUTE),
+        match(::isGalleryFavoritePath) to RateLimitRule(permits = 15, windowMillis = MINUTE),
+        match(::isGalleryDetailPath) to RateLimitRule(permits = 45, windowMillis = MINUTE),
         match { it == "/api/v2/user" } to RateLimitRule(permits = 45, windowMillis = MINUTE),
         match { it == "/api/v2/favorites" } to RateLimitRule(permits = 15, windowMillis = MINUTE),
     )
@@ -93,6 +92,18 @@ internal object RateLimitRegistry {
         return ANONYMOUS.firstOrNull { it.first(path) }?.second ?: DEFAULT_RULE
     }
 
+    private fun isGalleryDetailPath(path: String): Boolean {
+        if (!path.startsWith(GALLERIES_PREFIX)) return false
+        val idSegment = path.removePrefix(GALLERIES_PREFIX)
+        return idSegment.isNotEmpty() && !idSegment.contains('/')
+    }
+
+    private fun isGalleryFavoritePath(path: String): Boolean {
+        if (!path.startsWith(GALLERIES_PREFIX) || !path.endsWith(FAVORITE_SUFFIX)) return false
+        val idSegment = path.removePrefix(GALLERIES_PREFIX).removeSuffix(FAVORITE_SUFFIX)
+        return idSegment.isNotEmpty() && !idSegment.contains('/')
+    }
+
     private fun match(predicate: (String) -> Boolean): (String) -> Boolean = predicate
 
     /**
@@ -101,9 +112,11 @@ internal object RateLimitRegistry {
      */
     fun normalize(path: String): String {
         val withoutQuery = path.substringBefore('?')
-        return if (withoutQuery.length > 1) withoutQuery.trimEnd('/') else withoutQuery
+        return if (withoutQuery.length > 1) withoutQuery.trimEnd('/').ifEmpty { "/" } else withoutQuery
     }
 
+    private const val GALLERIES_PREFIX = "/api/v2/galleries/"
+    private const val FAVORITE_SUFFIX = "/favorite"
     private const val MINUTE = 60_000L
     private const val HOUR = 60 * MINUTE
 }

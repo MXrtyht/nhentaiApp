@@ -65,6 +65,7 @@ class ApiCallTest {
 
         assertNull((null as ResponseBody?).readErrorMessage())
         assertNull("   \n\t  ".toResponseBody(plainType).readErrorMessage())
+        assertNull("<!DOCTYPE html><html><body>502 Bad Gateway</body></html>".toResponseBody(plainType).readErrorMessage())
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.example.nhentai.domain.model
 
 import com.example.nhentai.domain.repository.GallerySortOrder
+import java.util.Locale
 
 /**
  * What the home feed is filtered by.
@@ -56,7 +57,7 @@ data class FeedFilter(
     fun toSearchQuery(): String {
         val parts = mutableListOf<String>()
         if (languageTagId != null) {
-            languageValue?.let { parts += "language:$it" }
+            languageValue?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += "language:$it" }
         }
         pages?.takeIf { it.isComplete }?.let { parts += it.toSearchTerm() }
         uploadedWithin?.let { parts += it.toSearchTerm() }
@@ -169,4 +170,4 @@ val FeedLanguageOptions: List<Language> = listOf(
 )
 
 /** The value a `language:` term needs: the tag's name, lower-cased. */
-fun Language.searchValue(): String = displayName.lowercase().replace(" ", "-")
+fun Language.searchValue(): String = displayName.lowercase(Locale.ROOT).replace(" ", "-")

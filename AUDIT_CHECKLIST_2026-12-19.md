@@ -4,9 +4,21 @@
 >
 > 范围：基于当前工作区源码（`HEAD`: `73108ea` + 工作区未提交改动 `ReaderScreen.kt`、`Theme.kt`、`StatusBarAppearanceTest.kt`）持续维护。历史基准 **A1–A15** 源自 `63e235d` 的逐行复核，已避开 [REVIEW_FIX_CHECKLIST.md](REVIEW_FIX_CHECKLIST.md)（R1–R24）与 [PERFORMANCE_FIX_CHECKLIST.md](PERFORMANCE_FIX_CHECKLIST.md)（1–14）中已勾选完成的项。
 >
-> 状态说明：`[ ]` 待修复 / `[x]` 已修复；当前进度：**15/15** 基线问题已修复（**A1–A15**），**5/5** 后续加固与 UI 收口项已完成（**B1–B5**，其中 **B1–B4** 已提交于 `73108ea`，**B5** 位于工作区未提交改动），**N1–N5** 为刻意权衡暂不修改；2026-12-19 全量单元测试已通过。
+> 状态说明：`[ ]` 待修复 / `[x]` 已修复；当前进度：**15/15** 基线问题已修复（**A1–A15**），**5/5** 后续加固与 UI 收口项已完成（**B1–B5**，其中 **B1–B4** 已提交于 `73108ea`，**B5** 已提交于 `715d44b`），**C1–C17** 及模块 3、4 审计新增项（**D1–D9**）已全部修复并通过单测，**N1–N5** 为刻意权衡暂不修改；2026-12-22 单元测试已通过。
 
 ## 验证命令与结果
+
+### 2026-12-22 最终单测（模块 1–4 审计修复后）
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest --console=plain
+.\gradlew.bat :app:testDebugUnitTest --tests "com.example.nhentai.domain.model.DomainModelsBoundaryTest" --console=plain
+```
+
+- **`:app:testDebugUnitTest`**：**49 个测试套件、380 项测试全部通过**（`failures=0`、`errors=0`、`skipped=0`）。
+  - 较 `2026-12-19`（48 个套件、359 项）累计新增 **1 个套件、21 项测试**：
+    - 模块 1、2（+9 项）：`ApiCallTest`、`ImageUrlBuilderTest`、`RateLimitRegistryTest`、`DtoSerializationTest`、`DownloadMetaStoreTest`、`DownloadDiskScanTest`、`ServerReachabilityDownloadClientTest`、`UpdateRepositoryImplTest`。
+    - 模块 3、4（+12 项）：`SuggestionQueryTest`（+4）、`SearchQueryParserTest`（+3）、`QueryComposerTest`（+1）、`DomainModelsBoundaryTest`（新增，5 项；首跑 `Semver.parse("1.-2.3")` 断言未考虑 `-` 为预发布分隔符已修正并单独复跑通过）。
 
 ### 2026-12-19 全量单测（当前工作区）
 
@@ -192,6 +204,80 @@
     - **根重组消除**：已将 `statusBarScope.hasDarkIconOverride` 的读取从 `NhentaiTheme` 下沉至 `StatusBarIconAppearanceEffect`，通过 `remember(darkTheme, statusBarScope) { derivedStateOf { ... } }` 折叠等价状态变更，并以精确 key `DisposableEffect(view, lightStatusBars)` 替代无 key `SideEffect`（同步生效避免 1 帧图标反色闪烁，同时避免浅色主题进出阅读器及重叠转场触发 `NhentaiTheme` 根重组或无效窗口控制器查找）。
   - 验证：[StatusBarAppearanceTest.kt](app/src/test/java/com/example/nhentai/ui/theme/StatusBarAppearanceTest.kt)（3 项通过）。
 
+### 2026-12-20 全量逐行审计结果（批 1–4，共 40 个代码文件；模块 1、2 已于 2026-12-22 复核并修复）
+
+> 交叉核验文件（确认边界与消除误报）：`RetryBackoffInterceptor.kt`、`RateLimitInterceptor.kt`、`NetworkModule.kt`、`DownloadPaths.kt`、`MangaDownloadWorker.kt`（`commitDownloadedFile` / `isConnectivityFailure` / `doWork` 探测）、`AuthTokenStore.kt`、`AuthRepositoryImpl.kt`（`restoreSession` / `refreshUser`）、`ReadingProgressStore.kt`、`AndroidManifest.xml`、`res/xml/update_file_paths.xml`、`release-manifest.yml`、`DtoSerializationTest.kt`。
+
+#### 批 1：`data/remote/` + `data/remote/interceptor/`（9 个 `.kt`）
+- [x] **C1（P3，文档/冗余/性能）`ApiCall.kt`**：已移除冗余的 `SocketTimeoutException` / `UnknownHostException` 分支；`FALLBACK_REGEX_CACHE` 按 `jsonFields` 缓存编译后的正则；`looksLikeHtml()` 拦截 `<!doctype`/`<html` 避免原始 HTML 透出。（保留 `parseRetryAfterSeconds()` 与现有 UTF-8 截断说明。）
+- [x] **C2（P3，边界/性能）`ImageUrlBuilder.kt`**：构造时对 `imageServers`/`thumbServers` 做 `trim().trimEnd('/')` 并过滤空白 host；`resolveUrl()` 统一做 `trim()`、空串守卫与大小写不敏感 `http://`/`https://` 判断；`collapseDuplicatedExtension()` 改用 `lastIndexOf('.')` 零 `List` 分配实现，先剥离 `?query`/`#fragment` 并仅处理最后 `/` 之后的文件名段。
+- [x] **C3（P3，过时注释/死代码）`NhentaiApi.kt`**：已更新类 KDoc 描述（不再写 `"read-only surface"`）；移除未被引用的 `enum class GallerySort` 并以 `DEFAULT_SORT = "date"` 替代。
+- [x] **C4（P3，边界）`AuthInterceptor.kt` & `RateLimitRegistry.kt`**：
+  - `AuthInterceptor` 收敛 `GET /auth/sessions` 为 `encodedPath.trimEnd('/').endsWith("/auth/sessions")`，并为 `accessToken()` 增加 `takeIf { it.isNotBlank() }`。
+  - `RateLimitRegistry` 新增 `isGalleryDetailPath()` / `isGalleryFavoritePath()`（`/api/v2/galleries/{id}/favorite` 已归入认证态 15/min 规则）；`normalize("///")` 补 `.ifEmpty { "/" }`。
+- **已通过**：`ApiException.kt`、`SoutubotApi.kt`、`UpdateApi.kt`、`SoutubotHeadersInterceptor.kt`。
+
+#### 批 2：`data/remote/dto/` + `data/mapper/DtoMappers.kt`（10 个 `.kt`）
+- [x] **C5（P3，安全加固）`AuthDto.kt`**：已为 `TokenResponseDto`、`LoginRequestDto`、`RegisterRequestDto`、`RefreshRequestDto`、`LogoutRequestDto`、`ApiKeyCreatedDto` 覆写 `toString()` 脱敏敏感字段。
+- [x] **C6（P3，死代码/注释/核实）`CommentDto.kt`、`ConfigDto.kt`、`GalleryDto.kt`、`TagDto.kt`**：
+  - 已删除零引用的 `CdnConfigDto`（`ConfigDto.kt`）；**核实纠正**：`ErrorResponseDto`（`CommentDto.kt:37`）仍被 [DtoSerializationTest.kt](app/src/test/java/com/example/nhentai/data/remote/dto/DtoSerializationTest.kt#L176) 引用，予以保留；`GallerySuggestion*` 为服务端字段模型暂留。
+  - `TagDto.kt:51` 注释已与 `DEFAULT_LIMIT = 10` 对齐。
+  - 非空无默认值字段暂不盲目添加默认值，避免掩盖契约异常。
+- [x] **C7（P3，一致性/性能）`DtoMappers.kt`**：详情 `title` 在 `english` 与 `pretty` 均空时回退 `japanese`；新增零额外分配的 `sortedByNumberIfNeeded()` 确保 `pages` 有序。
+- **已通过**：`GitHubReleaseDto.kt`（已同步增加可选 `digest`/`sha256` 字段供更新校验）、`PagingDto.kt`、`SoutubotDto.kt`、`UserDto.kt`。
+
+#### 批 3：`data/download/` + `data/local/` + `data/repository/`（13 个 `.kt`）
+- [x] **C8（P2，性能）`DownloadRepositoryImpl.runningCoordinatorIds()` & `activeDownloads()`**：改用 `WorkQuery.Builder.fromTags(...).addStates(ENQUEUED, RUNNING, BLOCKED)` 在 SQLite 层过滤；**新增优化**：仅在存在 `RUNNING` 任务时保持 `500ms` 轮询，仅 `ENQUEUED`/`BLOCKED` 时放宽为 `2000ms`。
+- [x] **C9（P2，并发/取消/性能）`DownloadRepositoryImpl.kt`**：
+  - `cancel()` / `delete()` / `deleteAll()` 显式透传 `CancellationException`；
+  - `changes` 改用 `BufferOverflow.DROP_OLDEST`；
+  - **新增修复**：`download(restart = false)` 先检查 `isCoordinatorActive(galleryId)` 短路返回成功，避免双击重复探测、清 Coil 缓存与重复弹 `Started` 通知；
+  - **新增修复**：`deleteAll()` 同时合并磁盘目录 ID 与 WorkManager 活跃 ID（确保未建目录的 `ENQUEUED` 任务也能取消），并调用 `ReadingProgressStore.forgetAll()` 单事务批量清理；`cancel()` / `deleteAll()` 记录 `deleteGallery()` 失败日志；移除冗余同包 import `ImageUrlBuilderProvider`；
+  - **新增优化**：`snapshotOnDisk()` 对已完成画廊信任 `.meta.json` 的 `downloadedPages` 与 `totalBytes`，仅通过 `firstPageFileByName()` 选封面，跳过逐页 `stat()`。
+  - 注：`cancelAndAwait()` 仍仅等待 WorkManager 写入取消指令（受 Worker 自身 `isStopped`/`Cancelled` 守卫约束）。
+- [x] **C10（P2，边界/并发）`DownloadMetaStore.kt` & `DownloadMeta.kt`**：
+  - `DownloadMeta.kt` 修正 `"Room row"` 注释为 `"database row"`（JSON 字段名保持不变）；
+  - `write()` 增加按 `galleryId` 的 `Mutex` 串行保护、`flush() + fd.sync()` 及 `CancellationException` 透传；
+  - `replaceFileWithBackup()` 补 `parentFile` 守卫及 `bak.delete()` 失败日志；
+  - `read()` / `readNow()` 统一走 `readFromDisk()`：主文件缺失但 `.bak` 存在时自动尝试恢复并解码；`readNow()` 失败补 `Log.w`。
+- [x] **C11（P2，安全/边界）`UpdateRepositoryImpl.kt`、`UpdatePackageStore.kt`、`UpdateInfo.kt`、`release-manifest.yml`**：
+  - `validateDownloadUrl()` 收紧为 HTTPS + GitHub 域名白名单（`github.com`、`objects.githubusercontent.com`、`release-assets.githubusercontent.com`），`LOCAL_TEST_HOSTS` 仅限 `BuildConfig.DEBUG`；
+  - `UpdateManifestDto` / `GitHubAssetDto` / `UpdateInfo` / `release-manifest.yml` 支持可选 `sha256`（源自 GitHub asset `digest`），下载流式计算并校验 SHA-256；
+  - `isUnexpectedApkContentType()` 拒绝 `text/*`、`application/json`、`application/xml` 及 `+json`/`+xml`；
+  - `downloadAndInstall()` 增加 `downloadMutex.tryLock()` 单飞守卫；长度校验改为 `copied != contentLength`；`packageStore.contentUriFor(apk)` 移出 `Dispatchers.Main`；`mapGitHubHttpError()` 忽略 `reset <= 0L`；`Locale.ROOT` 规范化；
+  - `UpdatePackageStore.ensureDirectory()` 检查 `mkdirs()` 与 `isDirectory` 失败抛 `IOException`；缓存 `UNSAFE_VERSION_CHARS` 正则。
+- [x] **C12（P2，边界/并发/性能）`TokenBucket.kt` & `ServerReachability.kt`**：
+  - `TokenBucket` 新增 `require(permitsPerSecond > 0)`，缓存 `intervalNanos`，以 `initialized` + `(nextFreeAtNanos - now) > 0L` 安全处理 `System.nanoTime()` 负值与回绕；
+  - `ServerReachability` 修正过时 KDoc；`probeClient` 独立设置 `PROBE_READ_TIMEOUT_SECONDS = 5L`、`PROBE_CALL_TIMEOUT_SECONDS = 8L`；新增 5s `AtomicReference<CachedProbe?>` TTL 缓存消除 `download()` 与 `MangaDownloadWorker.doWork()` 的连续重复探测。
+- [x] **C13（P3，边界/性能/加固）`TokenProvider.kt`、`ConfigRepositoryImpl.kt`、`GalleryRepositoryImpl.kt`、`ImageSearchRepositoryImpl.kt`**：
+  - `TokenProvider` 为 `tokenStore.tokens` 收集链补 `.catch` + 日志，防止意外异常静默杀死收集器；
+  - `ConfigRepositoryImpl` 仅在配置有效且 `_cdnConfig.value != domain` 时调用 `imageUrlBuilderProvider.invalidate()`；
+  - `GalleryRepositoryImpl` `detailCache` 改用 `System.nanoTime()`，增加按 `galleryId` 的 `invalidationVersions` 防止并发慢响应在 `setFavorite()` 失效后回填旧值，并删除孤立 `// endregion`；
+  - `ImageSearchRepositoryImpl`：先比较 `score <= existing.similarity` 再分配 `Gallery`/`ImageSearchMatch` 与格式化文本；缓存 `IMAGE_JPEG_MEDIA_TYPE`/`TEXT_PLAIN_MEDIA_TYPE`；`sourceKey` 先 `trim()`、`galleryId > 0L`、`pageCount.coerceAtLeast(0)`；`parseLanguage()` 兼容 `"Textless narrative"` 并排除 `Language.TRANSLATED`；`asMessage()` 支持 `detail`/`message`/`error`；`awaitResult()` 允许最多 2 次瞬态可重试错误。
+- **已通过**：`DownloadEvents.kt`、`ImageUrlBuilderProvider.kt`。
+
+#### 批 4：`data/preferences/` + `data/session/` + `MainActivity.kt` + `di/`（8 个 `.kt`）
+- [x] **C14（P2，崩溃/乱序风险）`FeedFilterPreferences.kt`**：`saveInBackground()` 改用 `Channel<FeedFilter>(Channel.CONFLATED)` 单通道串行落盘（按序收敛为最新筛选条件），捕获异常并打日志（透传 `CancellationException`）；`filter` Flow 补 `.distinctUntilChanged()`。
+- [x] **C15（P3，边界/性能）`ReaderPreferences.kt`、`LanguagePreferences.kt`、`ThemePreferences.kt`**：三个 Flow 均已补 `.distinctUntilChanged()`；`ReaderPreferences` 读取端补 `.coerceIn(MIN_PREFETCH, MAX_PREFETCH)`；`ThemePreferences` 中 `booleanPreferencesKey` 已改为 import。
+- [x] **C16（P3，边界/性能）`MainActivity.kt`**：
+  - `onPause()` 已补 `isDynamicIdleDropActive = false`、`idleRevertDelayMs = -1L`；`notifyUserInteraction()` 已补 `Lifecycle.State.RESUMED` 守卫；
+  - `onStart()` `registerDisplayListener()` 改为传 `null`（直接使用主线程 Looper，消除每次新建 `Handler`）；
+  - 新增 `lastAppliedModeId` 本地缓存（`onResume()` 重置为 `UNKNOWN_MODE_ID`），消除高频 `ACTION_MOVE` 每帧读取 `window.attributes` 的开销。
+  - 既有 lint：`setLocale` (`AppBundleLocaleChanges`)；`AndroidManifest.xml` 未声明 `android:configChanges`。
+- [x] **C17（P3，加固/设计）`StartupModule.kt`**：
+  - `AppStartup.initialize()` 已加 `AtomicBoolean` 幂等保护；`restoreSession()` / `refreshUser()` 协程已包 `try/catch`（透传 `CancellationException` 并打日志）；
+  - 按确认保留双注入（`AuthRepository` + `AuthRepositoryImpl`）与 `NET_CAPABILITY_VALIDATED`（防 Captive Portal 假联网）。
+- **已通过**：`SessionEvents.kt`、`RepositoryModule.kt`、`AndroidManifest.xml`、`res/xml/update_file_paths.xml`。
+
+#### 模块 4：Domain 层（2026-12-22 逐行审计并修复，共 21 个 `.kt`）
+- [x] **D1（P1，逻辑/越界 Bug）`SuggestionQuery.kt`**：`termStart()` 复刻引号感知（修复 `tag:"big bre"` 被替换为 `tag:"big tag:"big breasts"`、`-tag:"big bre"` 丢失负号及 `applyKeyword("title:\"foo bar\"")` 截断）；`apply()` 补 `caret.coerceIn(0, text.length)`；抽出零分配 `isInsideQuotes()`；复用 `TagKind.fromApi(field)`。（`resolve()` 引号内丢弃命名空间保持刻意设计。）
+- [x] **D2（P1，越界 Bug）`SearchQueryParser.kt`**：`completionsFor()` 边界检查改为 `caret !in 0..input.length`（修复负 `caret` 越界），空白判定支持非空格空白字符；`classifyNumeric()` / `classifyDate()` 对超出 `Long.MAX_VALUE` 的数字报告非法而非静默归 `0L`。
+- [x] **D5（P2，Locale 安全）`SearchQueryParser.kt`、`QueryComposer.kt`、`SuggestionQuery.kt`、`FeedFilter.kt`、`Language.kt`**：统一指定 `Locale.ROOT`，规避土耳其语等区域下 `title`/`IL` 大小写映射异常。
+- [x] **D6（P2，边界）`Gallery.kt`、`DownloadedGallery.kt`**：`heightToWidthRatio` 补 `height > 0` 判断；`DownloadProgress.fraction` 补 `.coerceIn(0f, 1f)`。
+- [x] **D7（P2，边界）`FeedFilter.kt`、`QueryComposer.kt`**：对空白 `languageValue` 做 `trim().takeIf { it.isNotEmpty() }` 过滤，防止拼接无效 `"language:"`。
+- [x] **D8–D9（P3，性能/小边界/KDoc）**：`MainActivity.kt` 已补 `lastAppliedModeId`（归并至 C16）；`UpdateInfo.kt` `Semver.parse()` 显式过滤负组件；`AuthRepository.kt`、`DownloadRepository.kt`、`GalleryRepository.kt` KDoc 已修正。
+- **已通过**：`AuthState.kt`、`Comment.kt`、`ImageSearchResult.kt`、`User.kt`、`Tag.kt`（`equals(ignoreCase = true)` 为 Locale 无关）、`ConfigRepository.kt`、`ImageSearchRepository.kt`、`UpdateRepository.kt`、`QueryTerms.kt`、`TagQuery.kt`。
+
 ### 已核实的刻意权衡（暂不修改）
 
 - [ ] **N1 `NhentaiApplication.resolveDiskCacheMaxBytes()` 传 `existingCacheBytes = 0L`**：注释已说明为避免冷启动遍历目录；但在设备可用空间极低且已有较大缓存时，可能将上限临时压回 `128 MiB` 触发缩容。后续如需与设置页完全一致，可在 `StoragePreferences` 一并快照 `existingCacheBytes`。
@@ -206,32 +292,14 @@
 
 - **第一批（9/9 已完成）**：**A1**、**A2**、**A4**、**A3**、**A5 + A14**、**A6**、**A8**、**A9**、**A10 + A15**。
 - **第二批（4/4 已完成，基线总计 15/15）**：**A7**、**A11**、**A12**、**A13**。
-- **2026-12-19 后续加固与收口（5/5 已完成）**：**B1–B4**（已提交于 `73108ea`）、**B5**（工作区未提交，待暂存/提交）。
+- **2026-12-19 后续加固与收口（5/5 已完成）**：**B1–B4**（已提交于 `73108ea`）、**B5**（工作区已干净 / 请结合 git log 核对提交状态）。
+- **2026-12-20 全量逐行审计批 1–4 & 2026-12-22 修复（模块 1–4 全部已完成）**：覆盖 `data/remote/`、`data/remote/interceptor/`、`data/remote/dto/`、`data/mapper/`、`data/download/`、`data/local/`、`data/repository/`、`data/preferences/`、`data/session/`、`MainActivity.kt`、`di/RepositoryModule.kt`、`di/StartupModule.kt`、`domain/model/`、`domain/repository/`、`domain/search/`。**C1–C17** 与 **D1–D9** 均已修复并单测通过。
 
 ---
 
 ## 三、还未查的模块清单（待按顺序审计）
 
-### 1. Data / 网络与 DTO 映射层
-- `data/remote/`：`ApiCall.kt`（局部已加固 B1，待全量逐行审计）、`ApiException.kt`、`ImageUrlBuilder.kt`、`NhentaiApi.kt`、`SoutubotApi.kt`、`UpdateApi.kt`
-- `data/remote/interceptor/`：`AuthInterceptor.kt`、`RateLimitRegistry.kt`、`SoutubotHeadersInterceptor.kt`
-- `data/remote/dto/`：`AuthDto.kt`、`CommentDto.kt`、`ConfigDto.kt`、`GalleryDto.kt`、`GitHubReleaseDto.kt`、`PagingDto.kt`、`SoutubotDto.kt`、`TagDto.kt`、`UserDto.kt`
-- `data/mapper/`：`DtoMappers.kt`
-
-### 2. Data / 下载、本地存储、仓库与偏好层
-- `data/download/`：`DownloadEvents.kt`、`ServerReachability.kt`、`TokenBucket.kt`
-- `data/local/`：`TokenProvider.kt`、`download/DownloadMeta.kt`（仅 grep 到第 11 行）、`download/DownloadMetaStore.kt`（局部已加固 B2，待全量逐行审计）、`update/UpdatePackageStore.kt`
-- `data/repository/`：`ConfigRepositoryImpl.kt`、`DownloadRepositoryImpl.kt`、`GalleryRepositoryImpl.kt`、`ImageSearchRepositoryImpl.kt`、`ImageUrlBuilderProvider.kt`、`UpdateRepositoryImpl.kt`（局部已加固 B3，待全量逐行审计）
-- `data/preferences/`：`FeedFilterPreferences.kt`、`LanguagePreferences.kt`、`ReaderPreferences.kt`、`ThemePreferences.kt`
-- `data/session/`：`SessionEvents.kt`
-
-### 3. 应用入口与 DI
-- `MainActivity.kt`、`di/RepositoryModule.kt`、`di/StartupModule.kt`
-
-### 4. Domain 层（除 `UpdateRepository.kt` 局部改动外全部未查）
-- `domain/model/`：`AuthState.kt`、`Comment.kt`、`DownloadedGallery.kt`、`FeedFilter.kt`、`Gallery.kt`、`ImageSearchResult.kt`、`Language.kt`、`Tag.kt`、`UpdateInfo.kt`、`User.kt`
-- `domain/repository/`：`AuthRepository.kt`、`ConfigRepository.kt`、`DownloadRepository.kt`、`GalleryRepository.kt`、`ImageSearchRepository.kt`、`UpdateRepository.kt`（局部已改 B3，待全量逐行审计）
-- `domain/search/`：`QueryComposer.kt`、`QueryTerms.kt`、`SearchQueryParser.kt`、`SuggestionQuery.kt`、`TagQuery.kt`
+> 注：原模块 1–2（Data 层）、模块 3（应用入口与 DI）及模块 4（Domain 层）均已完成审计与修复，详见上方 **C1–C17** 及 **D1–D9**。
 
 ### 5. UI 基础框架、导航、主题与通用组件（除 `Theme.kt` 外全部未查）
 - 根层：`ui/NhentaiApp.kt`、`ui/DownloadEventHolder.kt`、`ui/DownloadEventHost.kt`、`ui/SessionEventHost.kt`

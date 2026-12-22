@@ -48,7 +48,7 @@ data class AutocompleteRequestDto(
     val limit: Int = DEFAULT_LIMIT,
 ) {
     companion object {
-        /** Ten is the server's own default; the panel draws six and asks for no more. */
+        /** Ten is the server's own default; callers request only what the panel displays. */
         const val DEFAULT_LIMIT = 10
     }
 }

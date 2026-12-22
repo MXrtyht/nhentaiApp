@@ -144,4 +144,30 @@ class DownloadDiskScanTest {
         assertEquals(0, galleryCount)
         assertNull(paths.root.listFiles())
     }
+
+    @Test
+    fun `downloadedGalleries trusts completed metadata counts and picks lowest page file as cover`() = runTest {
+        val cover = writePage(301L, "002.webp", 10)
+        writePage(301L, "010.png", 20)
+        metaStore.write(
+            DownloadMeta(
+                galleryId = 301L,
+                mediaId = "m301",
+                title = DownloadTitle(english = "Complete", pretty = "Complete"),
+                pageCount = 12,
+                downloadedPages = 12,
+                totalBytes = 9999L,
+                completedAtEpochSeconds = 1_700_000_000L,
+            ),
+        )
+
+        val galleries = repository.downloadedGalleries().first()
+
+        assertEquals(1, galleries.size)
+        val g = galleries.single()
+        assertEquals(301L, g.galleryId)
+        assertEquals(12, g.downloadedPages)
+        assertEquals(9999L, g.totalBytes)
+        assertEquals(cover.absolutePath, g.coverFile?.absolutePath)
+    }
 }

@@ -47,8 +47,9 @@ internal class AuthInterceptor(
         // The method is what distinguishes the two, so the method is what the test
         // uses. `GET` is the only session request that authenticates by refresh
         // token; anything else under the same path keeps the usual user token.
+        val normalizedPath = original.url.encodedPath.trimEnd('/')
         val isSessionListing = original.method == "GET" &&
-            original.url.encodedPath.contains("/auth/sessions")
+            normalizedPath.endsWith("/auth/sessions")
 
         val request = original.newBuilder()
             .header("User-Agent", userAgent)
@@ -57,7 +58,7 @@ internal class AuthInterceptor(
             .apply {
                 if (isSessionListing) return@apply
 
-                accessToken()?.let { token ->
+                accessToken()?.takeIf { it.isNotBlank() }?.let { token ->
                     header("Authorization", "User $token")
                 }
             }

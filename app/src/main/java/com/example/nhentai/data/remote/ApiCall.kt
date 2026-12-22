@@ -9,8 +9,7 @@ import okhttp3.ResponseBody
 import retrofit2.HttpException
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Runs a Retrofit call and folds every failure mode into [ApiException].
@@ -24,10 +23,6 @@ internal suspend fun <T> apiCall(block: suspend () -> T): Result<T> = try {
     throw e
 } catch (e: HttpException) {
     Result.failure(e.toApiException())
-} catch (e: SocketTimeoutException) {
-    Result.failure(ApiException.Network(e))
-} catch (e: UnknownHostException) {
-    Result.failure(ApiException.Network(e))
 } catch (e: IOException) {
     Result.failure(ApiException.Network(e))
 } catch (e: Exception) {
@@ -88,7 +83,7 @@ internal fun ResponseBody?.readErrorMessage(
             val raw = it.readPrefix(maxBytes).trim()
             if (raw.isEmpty()) return null
             extractJsonErrorField(raw, jsonFields)?.take(MAX_ERROR_MESSAGE_CHARS)
-                ?: raw.take(MAX_ERROR_MESSAGE_CHARS).ifBlank { null }
+                ?: raw.takeIf { !looksLikeHtml(it) }?.take(MAX_ERROR_MESSAGE_CHARS)?.ifBlank { null }
         }
     } catch (_: Exception) {
         null
@@ -127,19 +122,26 @@ private fun extractJsonErrorField(raw: String, jsonFields: List<String>): String
     }
 
     // Fallback when the JSON body was truncated at maxBytes or is non-standard.
-    val escapedAlternation = jsonFields.joinToString("|") { Regex.escape(it) }
-    val pattern = "\"(?:$escapedAlternation)\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"".toRegex()
+    val pattern = FALLBACK_REGEX_CACHE.computeIfAbsent(jsonFields) { fields ->
+        val escapedAlternation = fields.joinToString("|") { Regex.escape(it) }
+        "\"(?:$escapedAlternation)\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"".toRegex()
+    }
     val rawValue = pattern.find(raw)?.groupValues?.getOrNull(1) ?: return null
     val decoded = runCatching { ERROR_JSON.decodeFromString<String>("\"$rawValue\"") }
         .getOrDefault(rawValue)
     return decoded.trim().ifEmpty { null }
 }
 
+private fun looksLikeHtml(raw: String): Boolean =
+    raw.startsWith("<!doctype", ignoreCase = true) ||
+        raw.startsWith("<html", ignoreCase = true)
+
 private const val MAX_ERROR_BODY_BYTES = 16 * 1024
 private const val MAX_ERROR_MESSAGE_CHARS = 200
 private const val READ_BUFFER_BYTES = 4 * 1024
 private const val INITIAL_OUTPUT_BYTES = 1024
 private val DEFAULT_ERROR_FIELDS = listOf("error")
+private val FALLBACK_REGEX_CACHE = ConcurrentHashMap<List<String>, Regex>()
 private val ERROR_JSON = Json {
     ignoreUnknownKeys = true
     isLenient = true

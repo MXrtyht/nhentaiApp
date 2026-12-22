@@ -1,6 +1,7 @@
 package com.example.nhentai.data.preferences
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -15,11 +16,14 @@ import com.example.nhentai.domain.model.PageOperator
 import com.example.nhentai.domain.model.UploadedRange
 import com.example.nhentai.domain.repository.GallerySortOrder
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -64,6 +68,26 @@ class FeedFilterPreferences @Inject constructor(
      */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /**
+     * Conflated single-writer queue so rapid `saveInBackground()` calls persist
+     * sequentially in order and coalesce to the newest filter snapshot.
+     */
+    private val pendingSaves = Channel<FeedFilter>(Channel.CONFLATED)
+
+    init {
+        scope.launch {
+            for (nextFilter in pendingSaves) {
+                try {
+                    save(nextFilter)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.w(TAG, "could not persist feed filter", e)
+                }
+            }
+        }
+    }
+
     /** The stored filter, or [FeedFilter]'s defaults when nothing has been chosen. */
     val filter: Flow<FeedFilter> = dataStore.data
         .catch { throwable ->
@@ -72,6 +96,7 @@ class FeedFilterPreferences @Inject constructor(
             if (throwable is IOException) emit(emptyPreferences()) else throw throwable
         }
         .map { prefs -> prefs.toFilter() }
+        .distinctUntilChanged()
 
     /** One-shot read, for the initial load. */
     suspend fun current(): FeedFilter = filter.first()
@@ -114,9 +139,12 @@ class FeedFilterPreferences @Inject constructor(
     /**
      * Persists [filter] on a store-owned scope so navigating away or clearing
      * the calling view model cannot cancel an in-flight DataStore write.
+     *
+     * Conflated onto a single sequential writer so rapid updates never land
+     * out of order and write failures are logged instead of crashing the app.
      */
     fun saveInBackground(filter: FeedFilter) {
-        scope.launch { save(filter) }
+        pendingSaves.trySend(filter)
     }
 
     /**
@@ -161,6 +189,8 @@ class FeedFilterPreferences @Inject constructor(
     }
 
     private companion object {
+        const val TAG = "FeedFilterPreferences"
+
         val KEY_LANGUAGE_ID = longPreferencesKey("language_tag_id")
         val KEY_LANGUAGE_VALUE = stringPreferencesKey("language_value")
         val KEY_LANGUAGE_LABEL = stringPreferencesKey("language_label")

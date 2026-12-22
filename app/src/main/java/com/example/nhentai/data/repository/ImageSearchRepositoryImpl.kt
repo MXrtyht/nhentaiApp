@@ -51,23 +51,22 @@ class ImageSearchRepositoryImpl @Inject constructor(
             )
         }
 
-        val mediaType = mimeType.toMediaTypeOrNull() ?: "image/jpeg".toMediaTypeOrNull()
+        val mediaType = mimeType.toMediaTypeOrNull() ?: IMAGE_JPEG_MEDIA_TYPE
         val filePart = MultipartBody.Part.createFormData(
             name = "file",
             filename = fileName,
             body = imageBytes.toRequestBody(mediaType),
         )
-        val textPlain = "text/plain".toMediaTypeOrNull()
         val jobId = UUID.randomUUID().toString()
 
         val submitResult = apiCall {
             soutubotApi.submitSearchJob(
                 jobId = jobId,
                 file = filePart,
-                imageProcessingEnabled = SoutubotApi.IMAGE_PROCESSING_ENABLED.toRequestBody(textPlain),
-                factor = SoutubotApi.DEFAULT_FACTOR.toRequestBody(textPlain),
-                metadataMode = SoutubotApi.METADATA_MODE_DISPLAY.toRequestBody(textPlain),
-                topK = SoutubotApi.DEFAULT_TOP_K.toRequestBody(textPlain),
+                imageProcessingEnabled = SoutubotApi.IMAGE_PROCESSING_ENABLED.toRequestBody(TEXT_PLAIN_MEDIA_TYPE),
+                factor = SoutubotApi.DEFAULT_FACTOR.toRequestBody(TEXT_PLAIN_MEDIA_TYPE),
+                metadataMode = SoutubotApi.METADATA_MODE_DISPLAY.toRequestBody(TEXT_PLAIN_MEDIA_TYPE),
+                topK = SoutubotApi.DEFAULT_TOP_K.toRequestBody(TEXT_PLAIN_MEDIA_TYPE),
             )
         }
         val initialStatus = submitResult.getOrElse { return Result.failure(it) }
@@ -95,6 +94,7 @@ class ImageSearchRepositoryImpl @Inject constructor(
     ): Result<SoutubotResultDto> {
         var status = initialStatus
         var polls = 0
+        var consecutiveTransientErrors = 0
 
         while (true) {
             when (status.state) {
@@ -124,9 +124,20 @@ class ImageSearchRepositoryImpl @Inject constructor(
 
             delay(POLL_INTERVAL_MS)
             polls++
-            val nextStatus = apiCall { soutubotApi.getSearchJob(jobId) }
-                .getOrElse { return Result.failure(it) }
-            status = nextStatus
+            val pollResult = apiCall { soutubotApi.getSearchJob(jobId) }
+            val nextStatus = pollResult.getOrNull()
+            if (nextStatus != null) {
+                consecutiveTransientErrors = 0
+                status = nextStatus
+            } else {
+                val error = pollResult.exceptionOrNull()
+                val retryable = error is ApiException && error.isRetryable
+                if (retryable && consecutiveTransientErrors < MAX_TRANSIENT_POLL_ERRORS && polls < MAX_POLL_ATTEMPTS) {
+                    consecutiveTransientErrors++
+                    continue
+                }
+                return Result.failure(error ?: ApiException.Unknown())
+            }
         }
     }
 
@@ -156,23 +167,22 @@ class ImageSearchRepositoryImpl @Inject constructor(
             if (!score.isFinite() || score < MIN_SIMILARITY) continue
 
             for (segment in hit.pathSegments) {
-                val sourceKey = segment.sourceKey?.takeIf { it.isNotBlank() }
-                    ?: segment.metadata?.source?.key
+                val sourceKey = segment.sourceKey?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: segment.metadata?.source?.key?.trim()?.takeIf { it.isNotEmpty() }
                 if (!SOURCE_NHENTAI.equals(sourceKey, ignoreCase = true)) continue
 
-                val galleryId = segment.externalId?.trim()?.toLongOrNull()
-                    ?: segment.metadata?.source?.id?.trim()?.toLongOrNull()
+                val galleryId = segment.externalId?.trim()?.toLongOrNull()?.takeIf { it > 0L }
+                    ?: segment.metadata?.source?.id?.trim()?.toLongOrNull()?.takeIf { it > 0L }
                     ?: continue
 
-                val candidate = ImageSearchMatch(
+                val existing = bestByGalleryId[galleryId]
+                if (existing != null && score <= existing.similarity) continue
+
+                bestByGalleryId[galleryId] = ImageSearchMatch(
                     gallery = buildGallery(galleryId, segment),
                     similarity = score,
                     similarityText = formatSimilarity(score),
                 )
-                val existing = bestByGalleryId[galleryId]
-                if (existing == null || candidate.similarity > existing.similarity) {
-                    bestByGalleryId[galleryId] = candidate
-                }
             }
         }
 
@@ -200,7 +210,7 @@ class ImageSearchRepositoryImpl @Inject constructor(
             thumbnailUrl = segment.thumbnailUrl?.trim().orEmpty(),
             thumbnailWidth = 0,
             thumbnailHeight = 0,
-            pageCount = segment.metadata?.facts?.pageCount ?: 0,
+            pageCount = (segment.metadata?.facts?.pageCount ?: 0).coerceAtLeast(0),
             favoriteCount = 0,
             tagIds = emptyList(),
             isBlacklisted = false,
@@ -212,7 +222,12 @@ class ImageSearchRepositoryImpl @Inject constructor(
     private fun parseLanguage(rawLanguage: String): Language? {
         val language = rawLanguage.trim()
         if (language.isEmpty()) return null
-        return Language.entries.firstOrNull { it.name.equals(language, ignoreCase = true) }
+        val normalized = language.replace(' ', '_').replace('-', '_')
+        return Language.entries.firstOrNull {
+            it != Language.TRANSLATED &&
+                (it.name.equals(normalized, ignoreCase = true) ||
+                    it.displayName.equals(language, ignoreCase = true))
+        }
     }
 
     private fun formatSimilarity(similarity: Float): String =
@@ -223,8 +238,12 @@ class ImageSearchRepositoryImpl @Inject constructor(
         if (primitive != null) {
             return primitive.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
         }
-        val detail = (this as? JsonObject)?.get("detail") as? JsonPrimitive
-        return detail?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val obj = this as? JsonObject ?: return null
+        for (key in ERROR_MESSAGE_KEYS) {
+            val value = (obj[key] as? JsonPrimitive)?.contentOrNull?.trim()
+            if (!value.isNullOrEmpty()) return value
+        }
+        return null
     }
 
     companion object {
@@ -233,10 +252,14 @@ class ImageSearchRepositoryImpl @Inject constructor(
         private const val EMPTY_IMAGE_MESSAGE = "Image is empty"
         private const val JOB_FAILED_MESSAGE = "Soutubot search failed"
         private const val JOB_TIMEOUT_MESSAGE = "Soutubot search timed out"
+        private val IMAGE_JPEG_MEDIA_TYPE = "image/jpeg".toMediaTypeOrNull()
+        private val TEXT_PLAIN_MEDIA_TYPE = "text/plain".toMediaTypeOrNull()
+        private val ERROR_MESSAGE_KEYS = listOf("detail", "message", "error")
 
         internal const val MIN_SIMILARITY = 28.0f
         internal const val MAX_MATCHES = 50
         internal const val POLL_INTERVAL_MS = 1_000L
         internal const val MAX_POLL_ATTEMPTS = 60
+        internal const val MAX_TRANSIENT_POLL_ERRORS = 2
     }
 }

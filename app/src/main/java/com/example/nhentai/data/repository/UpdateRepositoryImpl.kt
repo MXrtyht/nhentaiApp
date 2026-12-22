@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -39,6 +40,8 @@ import retrofit2.HttpException
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -65,6 +68,8 @@ class UpdateRepositoryImpl @Inject constructor(
 ) : UpdateRepository {
 
     override val currentVersionName: String = BuildConfig.VERSION_NAME
+
+    private val downloadMutex = Mutex()
 
     override suspend fun checkForUpdate(): Result<UpdateInfo?> {
         val manifestResult = githubCall {
@@ -117,6 +122,7 @@ class UpdateRepositoryImpl @Inject constructor(
             downloadUrl = resolvedUrl,
             sizeBytes = sizeBytes.coerceAtLeast(0L),
             notes = notes,
+            sha256 = normalizeSha256(sha256),
         )
     }
 
@@ -150,12 +156,17 @@ class UpdateRepositoryImpl @Inject constructor(
             downloadUrl = resolvedUrl,
             sizeBytes = apk.size.coerceAtLeast(0L),
             notes = body.orEmpty(),
+            sha256 = normalizeSha256(apk.digest),
         )
     }
 
     private fun validateDownloadUrl(rawUrl: String) {
         val parsed = rawUrl.toHttpUrlOrNull()
-        val allowed = parsed != null && (parsed.isHttps || parsed.host in LOCAL_TEST_HOSTS)
+        val host = parsed?.host?.lowercase(Locale.ROOT)
+        val allowed = parsed != null && (
+            (parsed.isHttps && host in ALLOWED_DOWNLOAD_HOSTS) ||
+                (BuildConfig.DEBUG && host in LOCAL_TEST_HOSTS)
+            )
         if (!allowed) {
             throw ApiException.Serialization(
                 IOException("Invalid update download URL: $rawUrl"),
@@ -164,30 +175,37 @@ class UpdateRepositoryImpl @Inject constructor(
     }
 
     override fun downloadAndInstall(update: UpdateInfo): Flow<InstallProgress> = flow {
-        val target = packageStore.packageFile(update.versionName)
-        val partial = packageStore.partialFile(update.versionName)
-        try {
-            packageStore.ensureDirectory()
-        } catch (e: IOException) {
-            throw UpdateStorageException(e)
+        if (!downloadMutex.tryLock()) {
+            throw ApiException.Unknown(IllegalStateException("Update download already in progress"))
         }
-
         try {
-            download(update, partial) { fraction -> emit(InstallProgress.Downloading(fraction)) }
-
-            // Moved only once complete, falling back to a verified copy that
-            // removes any half-written target on failure (same contract as A13).
+            val target = packageStore.packageFile(update.versionName)
+            val partial = packageStore.partialFile(update.versionName)
             try {
-                commitDownloadedFile(partial, target)
+                packageStore.ensureDirectory()
             } catch (e: IOException) {
                 throw UpdateStorageException(e)
             }
 
-            emit(install(target))
-        } catch (e: Throwable) {
-            // Includes cancellation. Either way the partial file is useless.
-            runCatching { partial.delete() }
-            throw e
+            try {
+                download(update, partial) { fraction -> emit(InstallProgress.Downloading(fraction)) }
+
+                // Moved only once complete, falling back to a verified copy that
+                // removes any half-written target on failure (same contract as A13).
+                try {
+                    commitDownloadedFile(partial, target)
+                } catch (e: IOException) {
+                    throw UpdateStorageException(e)
+                }
+
+                emit(install(target))
+            } catch (e: Throwable) {
+                // Includes cancellation. Either way the partial file is useless.
+                runCatching { partial.delete() }
+                throw e
+            }
+        } finally {
+            downloadMutex.unlock()
         }
     }.flowOn(Dispatchers.IO)
 
@@ -255,14 +273,17 @@ class UpdateRepositoryImpl @Inject constructor(
                     )
                 }
 
-                // Captive portals and proxy block pages commonly answer 200 OK with
-                // an HTML page instead of the APK binary.
+                // Captive portals and proxy error pages commonly answer 200 OK with
+                // HTML/text/JSON instead of the APK binary.
                 val contentType = res.header("Content-Type")
-                if (contentType != null && contentType.startsWith("text/html", ignoreCase = true)) {
+                if (contentType != null && isUnexpectedApkContentType(contentType)) {
                     throw ApiException.Serialization(
-                        IOException("Unexpected HTML response ($contentType) instead of APK"),
+                        IOException("Unexpected response ($contentType) instead of APK"),
                     )
                 }
+
+                val expectedSha256 = normalizeSha256(update.sha256)
+                val digest = expectedSha256?.let { MessageDigest.getInstance("SHA-256") }
 
                 val body = res.body
                 val contentLength = body.contentLength()
@@ -295,6 +316,7 @@ class UpdateRepositoryImpl @Inject constructor(
                             } catch (e: IOException) {
                                 throw UpdateStorageException(e)
                             }
+                            digest?.update(buffer, 0, read)
                             copied += read
 
                             if (total > 0) {
@@ -315,10 +337,18 @@ class UpdateRepositoryImpl @Inject constructor(
                         EOFException("Empty APK download: 0 bytes received"),
                     )
                 }
-                if (contentLength > 0 && copied < contentLength) {
+                if (contentLength > 0 && copied != contentLength) {
                     throw ApiException.Serialization(
                         EOFException("Incomplete APK download: $copied / $contentLength bytes"),
                     )
+                }
+                if (expectedSha256 != null && digest != null) {
+                    val actualSha256 = digest.digest().toHexLower()
+                    if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                        throw ApiException.Serialization(
+                            IOException("APK SHA-256 mismatch: expected $expectedSha256, got $actualSha256"),
+                        )
+                    }
                 }
             }
         } finally {
@@ -336,9 +366,10 @@ class UpdateRepositoryImpl @Inject constructor(
      * in that state -- no dialog, no error -- so the check happens here and the
      * caller is told to prompt for it.
      */
-    private suspend fun install(apk: File): InstallProgress = withContext(Dispatchers.Main) {
-        if (!canInstallPackages()) return@withContext InstallProgress.NeedsInstallPermission
+    private suspend fun install(apk: File): InstallProgress {
+        if (!canInstallPackages()) return InstallProgress.NeedsInstallPermission
 
+        // Resolve FileProvider URI off the main thread because it canonicalizes paths.
         val uri: Uri = packageStore.contentUriFor(apk)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, APK_MIME_TYPE)
@@ -348,15 +379,17 @@ class UpdateRepositoryImpl @Inject constructor(
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
-        runCatching { context.startActivity(intent) }.fold(
-            onSuccess = { InstallProgress.InstallerLaunched },
-            onFailure = { error ->
-                // Permission was already confirmed above; report a launch failure
-                // instead of misleading the user into opening install permissions.
-                Log.w(TAG, "could not launch installer", error)
-                InstallProgress.InstallerLaunchFailed
-            },
-        )
+        return withContext(Dispatchers.Main) {
+            runCatching { context.startActivity(intent) }.fold(
+                onSuccess = { InstallProgress.InstallerLaunched },
+                onFailure = { error ->
+                    // Permission was already confirmed above; report a launch failure
+                    // instead of misleading the user into opening install permissions.
+                    Log.w(TAG, "could not launch installer", error)
+                    InstallProgress.InstallerLaunchFailed
+                },
+            )
+        }
     }
 
     /**
@@ -380,8 +413,39 @@ class UpdateRepositoryImpl @Inject constructor(
         /** Smallest change in fraction worth emitting, i.e. one percent. */
         const val PROGRESS_STEP = 0.01f
 
+        val ALLOWED_DOWNLOAD_HOSTS = setOf(
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+        )
         val LOCAL_TEST_HOSTS = setOf("localhost", "127.0.0.1", "::1")
     }
+}
+
+private fun isUnexpectedApkContentType(contentType: String): Boolean {
+    val normalized = contentType.substringBefore(';').trim().lowercase(Locale.ROOT)
+    return normalized.startsWith("text/") ||
+        normalized == "application/json" ||
+        normalized == "application/xml" ||
+        normalized.endsWith("+json") ||
+        normalized.endsWith("+xml")
+}
+
+private fun normalizeSha256(raw: String?): String? {
+    val value = raw?.trim()?.removePrefix("sha256:")?.removePrefix("SHA256:")?.lowercase(Locale.ROOT)
+        ?: return null
+    return value.takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' } }
+}
+
+private fun ByteArray.toHexLower(): String {
+    val digits = "0123456789abcdef"
+    val out = CharArray(size * 2)
+    for (i in indices) {
+        val v = this[i].toInt() and 0xFF
+        out[i * 2] = digits[v ushr 4]
+        out[i * 2 + 1] = digits[v and 0x0F]
+    }
+    return String(out)
 }
 
 private fun HttpException.toGitHubApiException(): ApiException {
@@ -415,9 +479,11 @@ internal fun mapGitHubHttpError(
         )
     if (isRateLimited) {
         val retryAfterSeconds = parseRetryAfterSeconds(retryAfterHeader)
-            ?: rateLimitResetHeader?.trim()?.toLongOrNull()?.let { reset ->
-                (reset - nowEpochSeconds).coerceAtLeast(1L)
-            }
+            ?: rateLimitResetHeader?.trim()?.toLongOrNull()
+                ?.takeIf { it > 0L }
+                ?.let { reset ->
+                    (reset - nowEpochSeconds).coerceAtLeast(1L)
+                }
         return ApiException.RateLimited(
             retryAfterSeconds = retryAfterSeconds,
             message = bodyMessage ?: "GitHub rate limit exceeded ($code)",

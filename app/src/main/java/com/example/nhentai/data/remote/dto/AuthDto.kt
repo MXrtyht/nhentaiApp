@@ -14,7 +14,10 @@ data class TokenResponseDto(
     @SerialName("access_token") val accessToken: String,
     @SerialName("refresh_token") val refreshToken: String,
     val user: UserInfoDto,
-)
+) {
+    override fun toString(): String =
+        "TokenResponseDto(accessToken=<redacted>, refreshToken=<redacted>, user=$user)"
+}
 
 /** `UserInfo` — the account embedded in a token response. */
 @Serializable
@@ -40,7 +43,11 @@ data class LoginRequestDto(
     @SerialName("pow_challenge") val powChallenge: String,
     @SerialName("pow_nonce") val powNonce: String,
     @SerialName("captcha_response") val captchaResponse: String,
-)
+) {
+    override fun toString(): String =
+        "LoginRequestDto(username=$username, password=<redacted>, powChallenge=$powChallenge, " +
+            "powNonce=$powNonce, captchaResponse=<redacted>)"
+}
 
 /** `Body_register_api_v2_auth_register_post`. */
 @Serializable
@@ -51,19 +58,27 @@ data class RegisterRequestDto(
     @SerialName("pow_challenge") val powChallenge: String,
     @SerialName("pow_nonce") val powNonce: String,
     @SerialName("captcha_response") val captchaResponse: String,
-)
+) {
+    override fun toString(): String =
+        "RegisterRequestDto(username=$username, email=<redacted>, password=<redacted>, " +
+            "powChallenge=$powChallenge, powNonce=$powNonce, captchaResponse=<redacted>)"
+}
 
 /** `Body_refresh_api_v2_auth_refresh_post`. */
 @Serializable
 data class RefreshRequestDto(
     @SerialName("refresh_token") val refreshToken: String,
-)
+) {
+    override fun toString(): String = "RefreshRequestDto(refreshToken=<redacted>)"
+}
 
 /** `Body_logout_api_v2_auth_logout_post`. */
 @Serializable
 data class LogoutRequestDto(
     @SerialName("refresh_token") val refreshToken: String,
-)
+) {
+    override fun toString(): String = "LogoutRequestDto(refreshToken=<redacted>)"
+}
 
 /** `PoWChallengeResponse` — the work the client has to prove it did. */
 @Serializable
@@ -118,7 +133,9 @@ data class ApiKeyCreatedDto(
     val id: String,
     val key: String,
     val name: String,
-)
+) {
+    override fun toString(): String = "ApiKeyCreatedDto(id=$id, key=<redacted>, name=$name)"
+}
 
 /** `Body_create_api_key_api_v2_user_keys_post` — a label for the new key. */
 @Serializable

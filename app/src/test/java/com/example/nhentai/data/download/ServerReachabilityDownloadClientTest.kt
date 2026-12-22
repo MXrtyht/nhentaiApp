@@ -51,4 +51,22 @@ class ServerReachabilityDownloadClientTest {
         val recorded = server.takeRequest()
         assertEquals(com.example.nhentai.BuildConfig.USER_AGENT, recorded.getHeader("User-Agent"))
     }
+
+    @Test
+    fun `isReachable caches probe result briefly across back-to-back calls`() {
+        server.enqueue(MockResponse().setResponseCode(200))
+
+        val baseClient = OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+        val reachability = ServerReachability(
+            baseClient = baseClient,
+            baseUrl = server.url("/").toString(),
+        )
+
+        assertEquals(true, reachability.isReachable())
+        assertEquals(true, reachability.isReachable())
+        assertEquals(1, server.requestCount)
+    }
 }

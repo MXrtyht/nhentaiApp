@@ -149,4 +149,32 @@ class DownloadMetaStoreTest {
         File(dir, ".meta.json").writeText("{not valid json")
         assertNull(store.read(77L))
     }
+
+    @Test
+    fun `read recovers backup metadata when primary file is missing`() = runTest {
+        val root = tmp.newFolder("recover-bak")
+        val context = mockk<Context>(relaxed = true) {
+            every { getExternalFilesDir(null) } returns root
+            every { filesDir } returns root
+        }
+        val paths = DownloadPaths(context)
+        val store = DownloadMetaStore(paths, json)
+
+        val meta = DownloadMeta(
+            galleryId = 55L,
+            mediaId = "5555",
+            title = DownloadTitle(english = "Recovered", pretty = "Recovered"),
+            pageCount = 4,
+            downloadedPages = 4,
+            totalBytes = 1024L,
+            completedAtEpochSeconds = 1_700_000_000L,
+        )
+        val dir = paths.galleryDir(55L).apply { mkdirs() }
+        val backup = File(dir, "${paths.metaTempFile(55L).name}.bak")
+        backup.writeText(json.encodeToString(meta))
+
+        assertEquals(meta, store.read(55L))
+        assertTrue(paths.metaFile(55L).isFile)
+        assertFalse(backup.exists())
+    }
 }

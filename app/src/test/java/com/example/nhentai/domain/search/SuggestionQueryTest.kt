@@ -186,11 +186,25 @@ class SuggestionQueryTest {
     @Test
     fun `a quoted value already in the box is rewritten cleanly`() {
         val applied = SuggestionQuery.apply("tag:\"big bre\"", 11, tag("big breasts"))!!
+        assertEquals("tag:\"big breasts\"", applied.text)
         val parsed = SearchQueryParser.parse(applied.text)
         assertTrue(
             "'${applied.text}' should parse cleanly, got ${parsed.errors}",
             parsed.isValid,
         )
+    }
+
+    @Test
+    fun `a negated quoted value preserves negation and replaces whole term`() {
+        val applied = SuggestionQuery.apply("-tag:\"big bre\"", 12, tag("big breasts"))!!
+        assertEquals("-tag:\"big breasts\"", applied.text)
+    }
+
+    @Test
+    fun `apply clamps out-of-bounds caret safely`() {
+        assertNull(SuggestionQuery.apply("foot", -5, tag()))
+        val applied = SuggestionQuery.apply("foot", 99, tag())!!
+        assertEquals("tag:footjob", applied.text)
     }
 
     // endregion
@@ -259,6 +273,13 @@ class SuggestionQueryTest {
     fun `an empty box produces just the keyword`() {
         val applied = SuggestionQuery.applyKeyword("", 0, "title:\"")
         assertEquals("title:\"", applied.text)
+    }
+
+    @Test
+    fun `applyKeyword replaces whole quoted value containing spaces`() {
+        val applied = SuggestionQuery.applyKeyword("title:\"foo bar\"", 14, "jtitle:\"")
+        assertEquals("jtitle:\"foo bar\"", applied.text)
+        assertEquals("jtitle:\"foo bar\"".length - 1, applied.caret)
     }
 
     // endregion

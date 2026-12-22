@@ -1,10 +1,15 @@
 package com.example.nhentai.data.local.download
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,39 +28,55 @@ class DownloadMetaStore @Inject constructor(
     private val json: Json,
 ) {
 
+    private val writeLocks = ConcurrentHashMap<Long, Mutex>()
+
+    private fun writeLockFor(galleryId: Long): Mutex =
+        writeLocks.computeIfAbsent(galleryId) { Mutex() }
+
     /** Metadata for [galleryId], or null when absent or unreadable. */
     suspend fun read(galleryId: Long): DownloadMeta? = withContext(Dispatchers.IO) {
-        val file = paths.metaFile(galleryId)
-        if (!file.exists()) return@withContext null
-
-        runCatching { json.decodeFromString<DownloadMeta>(file.readText()) }
-            .onFailure { Log.w(TAG, "unreadable meta for $galleryId", it) }
-            .getOrNull()
+        readFromDisk(galleryId, logFailures = true)
     }
 
     /**
      * Writes [meta] atomically.
      *
-     * The temporary file is written first and then renamed over the target. On the
-     * same filesystem this is a single directory-entry change, so a reader either
-     * sees the old file or the new one -- never a partial write.
+     * Serialised per `galleryId` so concurrent writers cannot clobber each
+     * other's `.tmp` file. Flushes and `fsync`s the temporary file before
+     * renaming it over the target so sudden power loss cannot leave a zero-byte
+     * metadata file behind.
      */
     suspend fun write(meta: DownloadMeta): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val dir = paths.galleryDir(meta.galleryId)
-            if (!dir.exists() && !dir.mkdirs()) {
-                error("could not create ${dir.absolutePath}")
-            }
-
-            val temp = paths.metaTempFile(meta.galleryId)
+        writeLockFor(meta.galleryId).withLock {
             try {
-                temp.writeText(json.encodeToString(meta))
-                val target = paths.metaFile(meta.galleryId)
-                replaceFileWithBackup(temp, target)
-            } finally {
-                if (temp.exists()) runCatching { temp.delete() }
+                val dir = paths.galleryDir(meta.galleryId)
+                if (!dir.exists() && !dir.mkdirs()) {
+                    error("could not create ${dir.absolutePath}")
+                }
+
+                val temp = paths.metaTempFile(meta.galleryId)
+                val encoded = json.encodeToString(meta).toByteArray(Charsets.UTF_8)
+                try {
+                    FileOutputStream(temp).use { out ->
+                        out.write(encoded)
+                        out.flush()
+                        out.fd.sync()
+                    }
+                    val target = paths.metaFile(meta.galleryId)
+                    replaceFileWithBackup(temp, target)
+                } finally {
+                    if (temp.exists() && !temp.delete()) {
+                        Log.w(TAG, "could not delete temp meta ${temp.absolutePath}")
+                    }
+                }
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "could not write meta for ${meta.galleryId}", e)
+                Result.failure(e)
             }
-        }.onFailure { Log.w(TAG, "could not write meta for ${meta.galleryId}", it) }
+        }
     }
 
     /**
@@ -64,12 +85,36 @@ class DownloadMetaStore @Inject constructor(
      * Callers that already walk the folder tree per gallery use this so the reads
      * do not bounce dispatchers once per entry.
      */
-    internal fun readNow(galleryId: Long): DownloadMeta? {
+    internal fun readNow(galleryId: Long): DownloadMeta? =
+        readFromDisk(galleryId, logFailures = true)
+
+    private fun readFromDisk(galleryId: Long, logFailures: Boolean): DownloadMeta? {
         val file = paths.metaFile(galleryId)
-        if (!file.exists()) return null
-        return runCatching { json.decodeFromString<DownloadMeta>(file.readText()) }
-            .getOrNull()
+        val backup = File(file.parentFile, "${paths.metaTempFile(galleryId).name}.bak")
+        if (!file.exists()) {
+            if (backup.isFile && !backup.renameTo(file)) {
+                if (logFailures) {
+                    Log.w(TAG, "could not recover backup meta for $galleryId")
+                }
+            }
+            if (!file.exists()) {
+                return if (backup.isFile) {
+                    decodeMetaFile(backup, galleryId, logFailures)
+                } else {
+                    null
+                }
+            }
+        }
+
+        return decodeMetaFile(file, galleryId, logFailures)
     }
+
+    private fun decodeMetaFile(file: File, galleryId: Long, logFailures: Boolean): DownloadMeta? =
+        runCatching { json.decodeFromString<DownloadMeta>(file.readText()) }
+            .onFailure {
+                if (logFailures) Log.w(TAG, "unreadable meta for $galleryId", it)
+            }
+            .getOrNull()
 
     private companion object {
         const val TAG = "DownloadMetaStore"
@@ -91,9 +136,14 @@ internal fun replaceFileWithBackup(
     }
     if (rename(temp, target)) return
 
+    val parent = target.parentFile ?: temp.parentFile
+        ?: error("cannot replace ${target.absolutePath} without a parent directory")
+
     val backup = if (target.exists()) {
-        File(target.parentFile, "${temp.name}.bak").also { bak ->
-            if (bak.exists()) bak.delete()
+        File(parent, "${temp.name}.bak").also { bak ->
+            if (bak.exists() && !bak.delete()) {
+                error("could not remove stale backup ${bak.absolutePath}")
+            }
             if (!rename(target, bak)) {
                 error("could not move existing ${target.absolutePath} aside")
             }
@@ -103,7 +153,12 @@ internal fun replaceFileWithBackup(
     }
 
     if (rename(temp, target)) {
-        backup?.delete()
+        if (backup != null && !backup.delete()) {
+            Log.w(
+                "DownloadMetaStore",
+                "could not delete backup ${backup.absolutePath}",
+            )
+        }
     } else {
         if (backup != null && !rename(backup, target)) {
             Log.w(

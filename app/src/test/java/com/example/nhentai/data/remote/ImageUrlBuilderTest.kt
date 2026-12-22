@@ -76,4 +76,28 @@ class ImageUrlBuilderTest {
 
         assertTrue(url.startsWith("https://t1.nhentai.net/"))
     }
+
+    @Test
+    fun `normalises host trailing slashes, blank hosts, uppercase schemes, and query strings`() {
+        val messyBuilder = ImageUrlBuilder(
+            CdnConfig(
+                imageServers = listOf("  ", "https://i9.nhentai.net/"),
+                thumbServers = listOf("", "https://t9.nhentai.net///"),
+            ),
+        )
+
+        assertEquals(
+            "HTTPS://example.com/a.jpg",
+            messyBuilder.thumbnailUrl("1", "  HTTPS://example.com/a.jpg  "),
+        )
+        assertEquals("", messyBuilder.thumbnailUrl("1", "   "))
+        assertEquals(
+            "https://t9.nhentai.net/galleries/123/cover.webp?v=2#frag",
+            messyBuilder.coverUrl("123", "galleries/123/cover.webp.webp?v=2#frag"),
+        )
+        assertEquals(
+            "https://i9.nhentai.net/galleries/123/1.webp",
+            messyBuilder.pageImageUrl("123", "/galleries/123/1.webp"),
+        )
+    }
 }

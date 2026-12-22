@@ -240,6 +240,10 @@ jobs:
             tagName: .tag_name,
             downloadUrl: $apk.browser_download_url,
             sizeBytes: ($apk.size // 0),
+            sha256: (
+              ($apk.digest // "")
+              | if test("^sha256:[0-9a-fA-F]{64}$") then sub("^sha256:"; "") | ascii_downcase else null end
+            ),
             notes: (.body // ""),
             prerelease: (.prerelease // false),
             draft: (.draft // false)
@@ -251,6 +255,7 @@ jobs:
             (.tagName | type == "string" and length > 0) and
             (.downloadUrl | type == "string" and startswith("https://")) and
             (.sizeBytes | type == "number" and . > 0) and
+            ((.sha256 == null) or (.sha256 | type == "string" and test("^[0-9a-f]{64}$"))) and
             (.prerelease == false) and
             (.draft == false)
           ' update.json > /dev/null

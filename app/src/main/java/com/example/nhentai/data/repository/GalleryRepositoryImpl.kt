@@ -68,13 +68,17 @@ class GalleryRepositoryImpl @Inject constructor(
             size > CACHE_CAPACITY
     }
 
-    private data class CacheEntry(val value: GalleryDetail, val fetchedAt: Long)
+    private data class CacheEntry(val value: GalleryDetail, val fetchedAtNanos: Long)
+
+    private val invalidationVersions = HashMap<Long, Long>()
 
     override suspend fun getGalleryDetail(galleryId: Long): Result<GalleryDetail> {
-        val now = System.currentTimeMillis()
+        val now = System.nanoTime()
+        val versionBeforeFetch: Long
         synchronized(detailCache) {
+            versionBeforeFetch = invalidationVersions[galleryId] ?: 0L
             detailCache[galleryId]
-                ?.takeIf { now - it.fetchedAt < CACHE_TTL_MS }
+                ?.takeIf { now - it.fetchedAtNanos in 0L until CACHE_TTL_NANOS }
                 ?.let { return Result.success(it.value) }
         }
 
@@ -82,15 +86,21 @@ class GalleryRepositoryImpl @Inject constructor(
             .map { dto ->
                 dto.toDomain(images()).also { detail ->
                     synchronized(detailCache) {
-                        detailCache[galleryId] = CacheEntry(detail, System.currentTimeMillis())
+                        val currentVersion = invalidationVersions[galleryId] ?: 0L
+                        if (currentVersion == versionBeforeFetch) {
+                            detailCache[galleryId] = CacheEntry(detail, System.nanoTime())
+                        }
                     }
                 }
             }
     }
 
-    /** Drops a cached detail, e.g. after the favourite flag is changed. */
+    /** Drops a cached detail and bumps its version so in-flight fetches cannot restore stale state. */
     private fun invalidateDetail(galleryId: Long) {
-        synchronized(detailCache) { detailCache.remove(galleryId) }
+        synchronized(detailCache) {
+            invalidationVersions[galleryId] = (invalidationVersions[galleryId] ?: 0L) + 1L
+            detailCache.remove(galleryId)
+        }
     }
 
     override suspend fun search(
@@ -117,8 +127,6 @@ class GalleryRepositoryImpl @Inject constructor(
         )
     }.map { list -> list.map { it.toDomain() } }
 
-    // endregion
-
     // region favourites
 
     override suspend fun getFavorites(query: String?, page: Int): Result<Paged<Gallery>> =
@@ -138,7 +146,7 @@ class GalleryRepositoryImpl @Inject constructor(
 
     private companion object {
         /** Covers detail → reader navigation without letting a stale flag linger. */
-        const val CACHE_TTL_MS = 2 * 60 * 1000L
+        const val CACHE_TTL_NANOS = 2 * 60 * 1_000_000_000L
 
         /** Enough for the screen behind plus a couple of back-stack entries. */
         const val CACHE_CAPACITY = 4

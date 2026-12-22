@@ -8,7 +8,7 @@ import kotlinx.serialization.Serializable
  *
  * # Why it exists at all
  *
- * The filesystem has to be able to describe itself. A Room row surviving a
+ * The filesystem has to be able to describe itself. A database row surviving a
  * deleted folder, or a folder surviving a cleared database, are both worse than
  * the file simply not being there -- so completeness is judged by this file, not
  * by a database.

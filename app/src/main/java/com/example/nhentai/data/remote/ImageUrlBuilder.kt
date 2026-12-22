@@ -16,12 +16,20 @@ import com.example.nhentai.domain.model.CdnConfig
  */
 class ImageUrlBuilder(private val config: CdnConfig = CdnConfig.Fallback) {
 
+    private val imageServers: List<String> = config.imageServers
+        .map { it.trim().trimEnd('/') }
+        .filter { it.isNotEmpty() }
+
+    private val thumbServers: List<String> = config.thumbServers
+        .map { it.trim().trimEnd('/') }
+        .filter { it.isNotEmpty() }
+
     /** Deterministic host pick, so the same gallery keeps hitting the same CDN. */
     private fun imageHost(key: String): String =
-        pick(config.imageServers, key) ?: FALLBACK_IMAGE_HOST
+        pick(imageServers, key) ?: FALLBACK_IMAGE_HOST
 
     private fun thumbHost(key: String): String =
-        pick(config.thumbServers, key) ?: FALLBACK_THUMB_HOST
+        pick(thumbServers, key) ?: FALLBACK_THUMB_HOST
 
     /**
      * @param thumbnail the `thumbnail` field from `GalleryListItem`, already a
@@ -31,22 +39,30 @@ class ImageUrlBuilder(private val config: CdnConfig = CdnConfig.Fallback) {
      * `GalleryDetailResponse.thumbnail.path` is used for the cover, and appending
      * a suffix there produced `cover.webp.webp`.
      */
-    fun thumbnailUrl(mediaId: String, thumbnail: String): String {
-        if (thumbnail.startsWith("http://") || thumbnail.startsWith("https://")) return thumbnail
-        return "${thumbHost(mediaId)}/${thumbnail.trimStart('/')}"
-    }
+    fun thumbnailUrl(mediaId: String, thumbnail: String): String =
+        resolveUrl(mediaId, thumbnail, ::thumbHost)
 
     /** Full-size page image. [path] is `PageInfo.path`. */
-    fun pageImageUrl(mediaId: String, path: String): String {
-        if (path.startsWith("http://") || path.startsWith("https://")) return path
-        return "${imageHost(mediaId)}/${path.trimStart('/')}"
-    }
+    fun pageImageUrl(mediaId: String, path: String): String =
+        resolveUrl(mediaId, path, ::imageHost)
 
     /** Downscaled page image. [thumbnail] is `PageInfo.thumbnail`. */
-    fun pageThumbnailUrl(mediaId: String, thumbnail: String): String {
-        if (thumbnail.startsWith("http://") || thumbnail.startsWith("https://")) return thumbnail
-        return "${thumbHost(mediaId)}/${thumbnail.trimStart('/')}"
+    fun pageThumbnailUrl(mediaId: String, thumbnail: String): String =
+        resolveUrl(mediaId, thumbnail, ::thumbHost)
+
+    private inline fun resolveUrl(
+        mediaId: String,
+        rawPath: String,
+        hostFor: (String) -> String,
+    ): String {
+        val trimmed = rawPath.trim()
+        if (trimmed.isEmpty()) return ""
+        if (trimmed.isAbsoluteHttpUrl()) return trimmed
+        return "${hostFor(mediaId)}/${trimmed.trimStart('/')}"
     }
+
+    private fun String.isAbsoluteHttpUrl(): Boolean =
+        startsWith("http://", ignoreCase = true) || startsWith("https://", ignoreCase = true)
 
     /**
      * Cover image path from `GalleryDetailResponse.cover.path`.
@@ -66,15 +82,27 @@ class ImageUrlBuilder(private val config: CdnConfig = CdnConfig.Fallback) {
      * containing dots (e.g. `page.001.jpg`) are left alone.
      */
     private fun collapseDuplicatedExtension(path: String): String {
-        val segments = path.split('.')
-        // Need at least `name.ext.ext` for there to be anything to collapse.
-        if (segments.size < 3) return path
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) return trimmed
 
-        val last = segments.last()
-        val secondLast = segments[segments.size - 2]
-        if (last.isEmpty() || !secondLast.equals(last, ignoreCase = true)) return path
+        val suffixIndex = trimmed.indexOfAny(QUERY_OR_FRAGMENT_CHARS)
+        val base = if (suffixIndex >= 0) trimmed.substring(0, suffixIndex) else trimmed
+        val suffix = if (suffixIndex >= 0) trimmed.substring(suffixIndex) else ""
 
-        return path.dropLast(last.length + 1)
+        val slashIndex = base.lastIndexOf('/')
+        val lastDot = base.lastIndexOf('.')
+        if (lastDot <= slashIndex + 1 || lastDot == base.lastIndex) return trimmed
+
+        val secondLastDot = base.lastIndexOf('.', lastDot - 1)
+        if (secondLastDot <= slashIndex + 1) return trimmed
+
+        val extLen = base.length - (lastDot + 1)
+        if (extLen <= 0 || lastDot - (secondLastDot + 1) != extLen) return trimmed
+        if (!base.regionMatches(secondLastDot + 1, base, lastDot + 1, extLen, ignoreCase = true)) {
+            return trimmed
+        }
+
+        return base.substring(0, lastDot) + suffix
     }
 
     private fun pick(hosts: List<String>, key: String): String? = when {
@@ -89,5 +117,6 @@ class ImageUrlBuilder(private val config: CdnConfig = CdnConfig.Fallback) {
     private companion object {
         const val FALLBACK_IMAGE_HOST = "https://i1.nhentai.net"
         const val FALLBACK_THUMB_HOST = "https://t1.nhentai.net"
+        val QUERY_OR_FRAGMENT_CHARS = charArrayOf('?', '#')
     }
 }

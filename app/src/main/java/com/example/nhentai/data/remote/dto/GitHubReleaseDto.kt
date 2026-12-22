@@ -34,6 +34,8 @@ data class GitHubAssetDto(
     /** Size in bytes, used to show progress and to refuse an obviously wrong file. */
     val size: Long = 0,
     @SerialName("content_type") val contentType: String? = null,
+    /** Optional digest reported by GitHub REST API, e.g. `sha256:...`. */
+    val digest: String? = null,
 )
 
 /**
@@ -55,6 +57,8 @@ data class UpdateManifestDto(
     val sizeBytes: Long = 0L,
     /** Markdown release notes. */
     val notes: String = "",
+    /** Optional lowercase/uppercase hex SHA-256 checksum of the release APK. */
+    val sha256: String? = null,
     val prerelease: Boolean = false,
     val draft: Boolean = false,
 )
