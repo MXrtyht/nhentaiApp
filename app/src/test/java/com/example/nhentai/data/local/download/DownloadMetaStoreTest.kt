@@ -22,6 +22,17 @@ class DownloadMetaStoreTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test
+    fun `unversioned downloads still load without page sizes`() {
+        val legacy = """{
+          "galleryId":42,"mediaId":"1234","title":{"english":"Sample","pretty":"Sample"},
+          "page_count":10,"downloaded_pages":10,"total_bytes":2048,"completed_at":1
+        }"""
+        val meta = json.decodeFromString<DownloadMeta>(legacy)
+        assertEquals(1, meta.schemaVersion)
+        assertTrue(meta.pageSizes.isEmpty())
+    }
+
+    @Test
     fun `replaceFileWithBackup replaces target on direct rename success`() {
         val dir = tmp.newFolder("direct")
         val target = File(dir, ".meta.json").apply { writeText("""{"v":1}""") }
@@ -105,6 +116,8 @@ class DownloadMetaStoreTest {
         val store = DownloadMetaStore(paths, json)
 
         val meta = DownloadMeta(
+            schemaVersion = CURRENT_SCHEMA_VERSION,
+            pageSizes = mapOf(1 to DownloadPageSize(1080, 1620), 10 to DownloadPageSize(800, 600)),
             galleryId = 42L,
             mediaId = "1234",
             title = DownloadTitle(english = "Sample", pretty = "Sample"),

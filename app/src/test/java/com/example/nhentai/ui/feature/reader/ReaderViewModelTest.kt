@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import androidx.lifecycle.SavedStateHandle
 import com.example.nhentai.data.local.download.DownloadMeta
 import com.example.nhentai.data.local.download.DownloadMetaStore
+import com.example.nhentai.data.local.download.DownloadPageSize
 import com.example.nhentai.data.local.download.DownloadPaths
 import com.example.nhentai.data.local.download.DownloadTitle
 import com.example.nhentai.data.preferences.ReaderPreferences
@@ -100,6 +101,86 @@ class ReaderViewModelTest {
 
     private fun nonEmptyPageFile(name: String): File =
         tempFolder.newFile(name).apply { writeBytes(byteArrayOf(0x01, 0x02, 0x03)) }
+
+    @Test
+    fun `saved bounds skip header reads and stay aligned across missing pages`() = runTest {
+        val file = nonEmptyPageFile("sample.webp")
+        val numbers = (1..1000).filterNot { it == 2 }
+        every { downloadPaths.existingPages(GALLERY_ID) } returns numbers.associateWith { file }
+        coEvery { downloadMetaStore.read(GALLERY_ID) } returns DownloadMeta(
+            schemaVersion = 2,
+            galleryId = GALLERY_ID,
+            mediaId = "987654",
+            title = DownloadTitle(english = "Sample", pretty = "Sample"),
+            pageCount = 1000,
+            downloadedPages = numbers.size,
+            totalBytes = 1024L,
+            completedAtEpochSeconds = 0L,
+            pageSizes = (1..1000).associateWith { DownloadPageSize(1000 + it, 1500) },
+        )
+
+        val vm = createViewModel(isOffline = true)
+        advanceUntilIdle()
+
+        verify(exactly = 0) { BitmapFactory.decodeFile(any(), any()) }
+        val pages = vm.uiState.value.pages
+        assertEquals(999, pages.size)
+        assertEquals(ReaderPage(3, file, 1003, 1500), pages[1])
+        assertEquals(2000, pages.last().width)
+    }
+
+    @Test
+    fun `only missing and invalid dimensions in the opening window need headers`() = runTest {
+        val files = (1..3).associateWith { nonEmptyPageFile("$it.webp") }
+        every { downloadPaths.existingPages(GALLERY_ID) } returns files
+        coEvery { downloadMetaStore.read(GALLERY_ID) } returns DownloadMeta(
+            schemaVersion = 2,
+            galleryId = GALLERY_ID,
+            mediaId = "42",
+            title = DownloadTitle(english = "Sample", pretty = "Sample"),
+            pageCount = 3,
+            downloadedPages = 3,
+            totalBytes = 1024L,
+            completedAtEpochSeconds = 1L,
+            pageSizes = mapOf(1 to DownloadPageSize(600, 800), 2 to DownloadPageSize(0, 800)),
+        )
+        every { BitmapFactory.decodeFile(any(), any()) } answers {
+            secondArg<BitmapFactory.Options>().apply {
+                outWidth = 720
+                outHeight = 960
+            }
+            null
+        }
+
+        val vm = createViewModel(isOffline = true)
+        advanceUntilIdle()
+        verify(exactly = 2) { BitmapFactory.decodeFile(any(), any()) }
+        assertEquals(listOf(600, 720, 720), vm.uiState.value.pages.map { it.width })
+    }
+
+    @Test
+    fun `legacy downloads only probe headers near the requested page`() = runTest {
+        val files = (1..20).associateWith { nonEmptyPageFile("$it.webp") }
+        every { downloadPaths.existingPages(GALLERY_ID) } returns files
+        val probed = mutableListOf<String>()
+        every { BitmapFactory.decodeFile(any(), any()) } answers {
+            probed += firstArg<String>()
+            secondArg<BitmapFactory.Options>().apply {
+                outWidth = 1080
+                outHeight = 1620
+            }
+            null
+        }
+
+        val vm = createViewModel(isOffline = true, requestedPage = 12)
+        advanceUntilIdle()
+
+        assertEquals((10..14).map { files.getValue(it).absolutePath }, probed)
+        val state = vm.uiState.value
+        assertEquals(11, state.currentIndex)
+        assertEquals(1080, state.pages[11].width)
+        assertEquals(0, state.pages.first().width)
+    }
 
     @Test
     fun `offline mode decodes local image bounds with inJustDecodeBounds and populates ReaderPage dimensions`() =

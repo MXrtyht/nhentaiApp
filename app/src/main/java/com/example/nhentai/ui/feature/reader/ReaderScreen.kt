@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.io.File
 import kotlin.math.abs
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -429,7 +431,7 @@ private fun ReaderContent(
                     key = { page -> page.number },
                 ) { page ->
                     ReaderPageContent(
-                        page = page,
+                        initialPage = page,
                         dimEnabled = state.dimEnabled,
                         onTap = onToggleImmersive,
                     )
@@ -467,11 +469,19 @@ private fun ReaderContent(
  */
 @Composable
 private fun ReaderPageContent(
-    page: ReaderPage,
+    initialPage: ReaderPage,
     dimEnabled: Boolean,
     onTap: () -> Unit,
 ) {
     val context = LocalContext.current
+    // Legacy downloads outside the opening window have no bounds. Keep the
+    // decoded dimensions with this lazy item when it scrolls out and back.
+    val measured = if (initialPage.source is File && (initialPage.width <= 0 || initialPage.height <= 0)) {
+        rememberSaveable(initialPage.source) { mutableStateOf<IntArray?>(null) }
+    } else {
+        null
+    }
+    val page = measured?.value?.let { initialPage.copy(width = it[0], height = it[1]) } ?: initialPage
     val containerSize = LocalWindowInfo.current.containerSize
     // Bound both width (window width) and height (2x window height, capped at
     // MAX_DECODE_HEIGHT_PX) so normal pages decode at full screen width while
@@ -562,6 +572,12 @@ private fun ReaderPageContent(
                 onState = { state ->
                     loadState = state
                     if (state is AsyncImagePainter.State.Success) {
+                        if (measured != null && measured.value == null) {
+                            val image = state.result.image
+                            if (image.width > 0 && image.height > 0) {
+                                measured.value = intArrayOf(image.width, image.height)
+                            }
+                        }
                         skipEntranceAnim = state.result.dataSource == DataSource.MEMORY_CACHE
                     }
                 },

@@ -26,8 +26,8 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class DownloadMeta(
-    /** Bumped when this shape changes; see [CURRENT_SCHEMA_VERSION]. */
-    val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
+    /** Older records without a version are v1. */
+    val schemaVersion: Int = 1,
     val galleryId: Long,
     val mediaId: String,
     val title: DownloadTitle,
@@ -38,6 +38,14 @@ data class DownloadMeta(
     @SerialName("total_bytes") val totalBytes: Long,
     @SerialName("completed_at") val completedAtEpochSeconds: Long,
     val tags: List<DownloadTag> = emptyList(),
+    /** Keyed by API page number so gaps in a partial download never shift sizes. */
+    @SerialName("page_sizes") val pageSizes: Map<Int, DownloadPageSize> = emptyMap(),
+)
+
+@Serializable
+data class DownloadPageSize(
+    @SerialName("w") val width: Int,
+    @SerialName("h") val height: Int,
 )
 
 /** The three title forms the API returns, kept as-is so the UI can pick. */
@@ -58,11 +66,5 @@ data class DownloadTag(
     val slug: String,
 )
 
-/**
- * Version of the `.meta.json` shape.
- *
- * Read leniently: a file without the field is treated as version 1, which is what
- * this is. A future change can branch on the value instead of guessing from the
- * presence of fields.
- */
-const val CURRENT_SCHEMA_VERSION = 1
+/** Version 2 adds optional page sizes. */
+const val CURRENT_SCHEMA_VERSION = 2
