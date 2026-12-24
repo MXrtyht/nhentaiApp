@@ -12,6 +12,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
+import coil3.decode.BlackholeDecoder
 import coil3.request.CachePolicy
 import coil3.request.Disposable
 import coil3.request.ImageRequest
@@ -25,27 +27,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Warms the disk cache for the pages just ahead of the reader.
- *
- * # Why the disk cache and not memory
- *
- * The memory cache is capped at 25% of the heap (about 12 MB). One decoded page
- * is roughly 8 MB, so it barely holds more than a single page — a prefetch that
- * wrote to memory would evict the page the user is currently looking at, and
- * every scroll would re-download. The disk cache stores the compressed webp
- * instead (~150 KB per page against 2 GB of space), and reading it back takes
- * tens of milliseconds.
- *
- * So this does not "decode pages early"; it moves the *network* wait off the
- * critical path. By the time the user scrolls, the bytes are already local and
- * only a decode remains.
- *
- * # Why the request is discarded
- *
- * `enqueue` returns a disposable, but the result is never observed. The point is
- * the side effect on the cache; decoding the bitmap here would allocate exactly
- * the memory that [CachePolicy.DISABLED] exists to avoid.
+ * Keep full image decoding and memory caching on the visible reader's request.
  */
-@OptIn(FlowPreview::class)
+@OptIn(ExperimentalCoilApi::class)
 @Composable
 fun PagePrefetcher(
     pages: List<ReaderPage>,
@@ -107,6 +91,7 @@ fun PagePrefetcher(
                         .data(source)
                         // Write through to disk, keep nothing in memory.
                         .memoryCachePolicy(CachePolicy.DISABLED)
+                        .decoderFactory(BlackholeDecoder.Factory())
                         .build(),
                 )
             },
