@@ -8,7 +8,7 @@ import java.io.File
  * One page as the reader will draw it.
  *
  * [source] is whatever Coil should load: a downloaded [File] when the page is on
- * disk, otherwise the network URL. Resolving it once here rather than inside the
+ * disk, a local archive entry, or the network URL. Resolving it once here rather than inside the
  * composable keeps the decision testable and stops every recomposition from
  * touching the filesystem.
  *
@@ -17,13 +17,13 @@ import java.io.File
  */
 data class ReaderPage(
     val number: Int,
-    /** A local [File] when downloaded, otherwise the image URL string. */
+    /** A local [File], a [ComicArchive.Page], or an image URL string. */
     val source: Any,
     val width: Int,
     val height: Int,
 ) {
     /** True when this page is being read from disk rather than the network. */
-    val isLocal: Boolean get() = source is File
+    val isLocal: Boolean get() = source is File || source is ComicArchive.Page
 
     /**
      * Height divided by width, used to reserve the page's slot before it loads.

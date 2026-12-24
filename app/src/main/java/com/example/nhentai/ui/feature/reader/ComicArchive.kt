@@ -1,0 +1,75 @@
+package com.example.nhentai.ui.feature.reader
+
+import java.io.FilterInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+
+private const val MAX_PAGE_BYTES = 64L * 1024 * 1024
+private const val MAX_ENTRIES = 20_000
+private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "heic", "heif")
+
+/** Keep the central directory open for the reader's lifetime. Never extract entry paths. */
+internal class ComicArchive(private val zip: ZipFile) {
+    private val session = UUID.randomUUID()
+    val pages: List<Page> = index()
+
+    private fun index(): List<Page> {
+        require(zip.size() <= MAX_ENTRIES)
+        return zip.entries().asSequence()
+            .filter { entry ->
+                !entry.isDirectory && entry.size > 0 &&
+                    entry.name.substringAfterLast('.', "").lowercase() in imageExtensions &&
+                    entry.name.split('/').none { it.startsWith('.') || it == "__MACOSX" }
+            }
+            .sortedWith { a, b -> comparePaths(a.name, b.name) }
+            .mapIndexed { index, entry -> Page(entry, "archive:$session:$index") }
+            .toList()
+            .also { require(it.isNotEmpty()) }
+    }
+
+    inner class Page(private val entry: ZipEntry, val cacheKey: String) {
+        fun open(): InputStream {
+            if (entry.size > MAX_PAGE_BYTES) throw IOException("Page exceeds size limit")
+            return LimitedStream(zip.getInputStream(entry), entry.size)
+        }
+    }
+}
+
+// Compare decimal runs by length then value, including numbers too large for Long.
+private fun comparePaths(a: String, b: String): Int {
+    var i = 0
+    var j = 0
+    while (i < a.length && j < b.length) {
+        if (a[i] in '0'..'9' && b[j] in '0'..'9') {
+            val startA = i
+            val startB = j
+            while (i < a.length && a[i] in '0'..'9') i++
+            while (j < b.length && b[j] in '0'..'9') j++
+            val left = a.substring(startA, i).trimStart('0')
+            val right = b.substring(startB, j).trimStart('0')
+            if (left.length != right.length) return left.length.compareTo(right.length)
+            if (left != right) return left.compareTo(right)
+        } else {
+            val order = a[i++].lowercaseChar().compareTo(b[j++].lowercaseChar())
+            if (order != 0) return order
+        }
+    }
+    return (a.length - i).compareTo(b.length - j).takeIf { it != 0 } ?: a.compareTo(b)
+}
+
+// A forged central directory can understate the actual decompressed length.
+internal class LimitedStream(input: InputStream, private var remaining: Long) : FilterInputStream(input) {
+    private fun count(bytes: Int): Int {
+        if (bytes > 0) remaining -= bytes
+        if (remaining < 0) throw IOException("Archive size limit exceeded")
+        return bytes
+    }
+
+    override fun read(): Int = super.read().also { if (it >= 0) count(1) }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        count(super.read(buffer, offset, minOf(length.toLong(), remaining + 1).toInt()))
+}

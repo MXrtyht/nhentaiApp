@@ -479,4 +479,6 @@
     <plurals name="dialog_delete_all_count">
         <item quantity="other">%1$d 个画廊</item>
     </plurals>
+    <string name="archive_open">打开 ZIP / CBZ</string>
+    <string name="archive_read_error">无法读取压缩包，请选择含有图片且未加密的 ZIP 或 CBZ 文件。</string>
 </resources>

@@ -204,7 +204,7 @@ fun ReaderRoute(
 }
 
 @Composable
-private fun ReaderContent(
+internal fun ReaderContent(
     state: ReaderUiState,
     onPageChanged: (Int) -> Unit,
     onToggleImmersive: () -> Unit,
@@ -493,6 +493,13 @@ private fun ReaderPageContent(
         mutableStateOf(false)
     }
 
+    val archivePage = page.source as? ComicArchive.Page
+    val decoded = (loadState as? AsyncImagePainter.State.Success)?.result?.image
+    val aspect = if (archivePage != null && decoded != null && decoded.width > 0 && decoded.height > 0) {
+        (decoded.width.toFloat() / decoded.height).coerceIn(0.1f, 5f)
+    } else {
+        wordAspectRatio(page)
+    }
     val isLoaded = loadState is AsyncImagePainter.State.Success
     val isError = loadState is AsyncImagePainter.State.Error
 
@@ -511,7 +518,7 @@ private fun ReaderPageContent(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(wordAspectRatio(page))
+            .aspectRatio(aspect)
             .background(PAGE_PLACEHOLDER_COLOR)
             .pointerInput(isError) {
                 detectTapGestures(
@@ -535,11 +542,13 @@ private fun ReaderPageContent(
                 retryAttempt,
             ) {
                 ImageRequest.Builder(context)
-                    // Either a downloaded File or the network URL; see [ReaderPage.source].
                     .data(page.source)
                     .size(decodeWidthPx, maxDecodeHeightPx)
                     .apply {
-                        if (retryAttempt > 0) {
+                        if (archivePage != null) {
+                            fetcherFactory(archiveFetcher)
+                            memoryCacheKey(archivePage.cacheKey)
+                        } else if (retryAttempt > 0) {
                             // Bypass any stale disk cache read on manual retry while still
                             // saving the newly fetched image to disk.
                             diskCachePolicy(CachePolicy.WRITE_ONLY)
@@ -708,7 +717,7 @@ private fun wordAspectRatio(page: ReaderPage): Float {
  * reader.
  */
 @Composable
-private fun SystemBarsVisibility(hidden: Boolean) {
+internal fun SystemBarsVisibility(hidden: Boolean) {
     val view = LocalView.current
 
     DisposableEffect(Unit) {
