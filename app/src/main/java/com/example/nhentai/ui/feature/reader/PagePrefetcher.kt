@@ -12,40 +12,24 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
+import coil3.decode.BlackholeDecoder
 import coil3.request.CachePolicy
 import coil3.request.Disposable
 import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.data.preferences.ReaderSettings
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Warms the disk cache for the pages just ahead of the reader.
- *
- * # Why the disk cache and not memory
- *
- * The memory cache is capped at 25% of the heap (about 12 MB). One decoded page
- * is roughly 8 MB, so it barely holds more than a single page — a prefetch that
- * wrote to memory would evict the page the user is currently looking at, and
- * every scroll would re-download. The disk cache stores the compressed webp
- * instead (~150 KB per page against 2 GB of space), and reading it back takes
- * tens of milliseconds.
- *
- * So this does not "decode pages early"; it moves the *network* wait off the
- * critical path. By the time the user scrolls, the bytes are already local and
- * only a decode remains.
- *
- * # Why the request is discarded
- *
- * `enqueue` returns a disposable, but the result is never observed. The point is
- * the side effect on the cache; decoding the bitmap here would allocate exactly
- * the memory that [CachePolicy.DISABLED] exists to avoid.
+ * Keep full image decoding and memory caching on the visible reader's request.
  */
-@OptIn(FlowPreview::class)
+@OptIn(ExperimentalCoilApi::class)
 @Composable
 fun PagePrefetcher(
     pages: List<ReaderPage>,
@@ -61,25 +45,7 @@ fun PagePrefetcher(
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     }
 
-    // Prefetch only once scrolling has settled.
-    //
-    // `currentIndex` changes on every page the user crosses, and a fast drag
-    // crosses many. Restarting the batch on each of them would cancel the batch
-    // it just started -- and since the pages are only useful *before* the user
-    // reaches them, a batch that is cancelled on the next page is a batch that
-    // never helps. On a quick scroll the prefetch would be torn down faster than
-    // it can run, which is both wasted traffic and no benefit.
-    //
-    // So the index is debounced: the batch restarts only after the reader has
-    // stayed on one page for [PREFETCH_DEBOUNCE_MS]. `collectLatest` then cancels
-    // whatever the previous stop had queued before starting the new batch, which
-    // is what keeps the queue from growing during a long drag.
-    //
-    // This used to be a `produceState` keyed on `currentIndex`, which looked like
-    // debouncing but was not: keying on the value meant it restarted on every
-    // change and copied the new index straight through, so the effect below ran
-    // once per page crossed.
-    //
+    // Debounce fast scrolling, then update only the difference between windows.
     // The index reaches the flow through `rememberUpdatedState`, not as the
     // parameter directly. `snapshotFlow` records the snapshot reads made inside
     // its lambda; reading a captured `Int` records nothing, because the parameter
@@ -107,6 +73,7 @@ fun PagePrefetcher(
                         .data(source)
                         // Write through to disk, keep nothing in memory.
                         .memoryCachePolicy(CachePolicy.DISABLED)
+                        .decoderFactory(BlackholeDecoder.Factory())
                         .build(),
                 )
             },
@@ -132,62 +99,39 @@ internal suspend fun runIncrementalPrefetch(
 ) = kotlinx.coroutines.coroutineScope {
     if (pages.isEmpty() || prefetchPageCount <= 0) return@coroutineScope
 
-    val effectScope = this
     val inFlight = mutableMapOf<Any, Disposable>()
+    // Remember successes only while they overlap the current window. A later
+    // visit can prefetch again even if the disk cache has since been evicted.
+    val warmed = mutableSetOf<Any>()
 
     try {
         indexFlow
             .debounce(debounceMs)
-            .collectLatest { settledIndex ->
+            .collect { settledIndex ->
                 val effectivePrefetchCount = resolveEffectivePrefetchCount(
                     configuredCount = prefetchPageCount,
                     powerManager = powerManager,
                     connectivityManager = connectivityManager,
                 )
-                if (effectivePrefetchCount <= 0) {
-                    inFlight.values.forEach(Disposable::dispose)
-                    inFlight.clear()
-                    return@collectLatest
-                }
-
-                // Only forward. Scrolling up is rarer, and prefetching both
-                // directions doubles the wasted traffic when the user closes the
-                // reader right away.
                 val range = (settledIndex + 1)..(settledIndex + effectivePrefetchCount)
-                val targetPages = range.mapNotNull { pageIndex ->
-                    pages.getOrNull(pageIndex)?.takeUnless { it.isLocal }
-                }
-                val targetSources = targetPages.map { it.source }.toSet()
+                val targets = range.mapNotNull { index ->
+                    pages.getOrNull(index)?.takeUnless { it.isLocal }?.source
+                }.toSet()
 
-                // Cancel only requests that fell outside the new lookahead window,
-                // keeping overlapping in-flight downloads alive across page turns.
-                val iterator = inFlight.entries.iterator()
-                while (iterator.hasNext()) {
-                    val (source, disposable) = iterator.next()
-                    if (source !in targetSources || disposable.isDisposed) {
-                        disposable.dispose()
-                        iterator.remove()
-                    }
+                warmed.retainAll(targets)
+                for (source in inFlight.keys - targets) {
+                    inFlight.remove(source)?.dispose()
                 }
 
-                android.util.Log.d(
-                    "PagePrefetcher",
-                    "prefetching ${range.first}..${range.last} (of ${pages.size})",
-                )
-
-                targetPages.forEach { page ->
-                    if (page.source in inFlight) return@forEach
-
-                    val source = page.source
+                for (source in targets) {
+                    if (source in inFlight || source in warmed) continue
                     val disposable = enqueuePage(source)
                     inFlight[source] = disposable
-                    // Launch on the outer scope rather than collectLatest's
-                    // scope so subsequent index emissions do not cancel cleanup coroutines
-                    // for overlapping requests that remain inside the lookahead window.
-                    effectScope.launch {
+                    launch {
                         try {
-                            withTimeoutOrNull(batchTimeoutMs) {
-                                disposable.job.join()
+                            val result = withTimeoutOrNull(batchTimeoutMs) { disposable.job.await() }
+                            if (result is SuccessResult && inFlight[source] === disposable) {
+                                warmed.add(source)
                             }
                         } finally {
                             if (inFlight[source] === disposable) {
@@ -199,8 +143,9 @@ internal suspend fun runIncrementalPrefetch(
                 }
             }
     } finally {
-        inFlight.values.forEach(Disposable::dispose)
+        val pending = inFlight.values.toList()
         inFlight.clear()
+        pending.forEach(Disposable::dispose)
     }
 }
 

@@ -7,8 +7,10 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.example.nhentai.data.local.download.CURRENT_SCHEMA_VERSION
 import com.example.nhentai.data.local.download.DownloadMeta
 import com.example.nhentai.data.local.download.DownloadMetaStore
+import com.example.nhentai.data.local.download.DownloadPageSize
 import com.example.nhentai.data.local.download.DownloadPaths
 import com.example.nhentai.data.local.download.DownloadTag
 import com.example.nhentai.data.local.download.DownloadTitle
@@ -164,6 +166,13 @@ class MangaDownloadWorker @AssistedInject constructor(
         }
 
         val totalPages = uniquePages.size
+        val pageSizes = buildMap {
+            for (page in uniquePages) {
+                if (page.width > 0 && page.height > 0) {
+                    put(page.number, DownloadPageSize(page.width, page.height))
+                }
+            }
+        }
         val uniquePageNumbers = uniquePages.mapTo(HashSet(totalPages)) { it.number }
 
         // Work out what is still missing before publishing anything.
@@ -216,6 +225,7 @@ class MangaDownloadWorker @AssistedInject constructor(
         writeMeta(
             galleryId = galleryId,
             detail = detail,
+            pageSizes = pageSizes,
             totalPages = totalPages,
             complete = false,
             presentPages = validPageNumbers.size,
@@ -239,6 +249,7 @@ class MangaDownloadWorker @AssistedInject constructor(
             writeMeta(
                 galleryId = galleryId,
                 detail = detail,
+                pageSizes = pageSizes,
                 totalPages = totalPages,
                 complete = true,
                 presentPages = totalPages,
@@ -267,6 +278,7 @@ class MangaDownloadWorker @AssistedInject constructor(
             writeMeta(
                 galleryId = galleryId,
                 detail = detail,
+                pageSizes = pageSizes,
                 totalPages = totalPages,
                 complete = false,
                 presentPages = outcome.completedPages,
@@ -331,6 +343,7 @@ class MangaDownloadWorker @AssistedInject constructor(
         Log.d(TAG, "describing orphaned folder $galleryId ($present pages)")
         metaStore.write(
             DownloadMeta(
+                schemaVersion = CURRENT_SCHEMA_VERSION,
                 galleryId = galleryId,
                 // Neither is recoverable without the API. The downloads screen
                 // treats a blank media id as "no cover" and a zero page count as
@@ -509,12 +522,15 @@ class MangaDownloadWorker @AssistedInject constructor(
     private suspend fun writeMeta(
         galleryId: Long,
         detail: com.example.nhentai.domain.model.GalleryDetail,
+        pageSizes: Map<Int, DownloadPageSize>,
         totalPages: Int,
         complete: Boolean,
         presentPages: Int,
         totalBytes: Long,
     ) {
         val meta = DownloadMeta(
+            schemaVersion = CURRENT_SCHEMA_VERSION,
+            pageSizes = pageSizes,
             galleryId = galleryId,
             mediaId = detail.mediaId,
             title = DownloadTitle(

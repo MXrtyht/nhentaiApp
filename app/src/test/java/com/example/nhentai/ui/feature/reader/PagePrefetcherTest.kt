@@ -3,7 +3,9 @@ package com.example.nhentai.ui.feature.reader
 import android.net.ConnectivityManager
 import android.os.PowerManager
 import coil3.request.Disposable
+import coil3.request.ErrorResult
 import coil3.request.ImageResult
+import coil3.request.SuccessResult
 import com.example.nhentai.testutil.testPage
 import io.mockk.every
 import io.mockk.mockk
@@ -33,8 +35,8 @@ class PagePrefetcherTest {
         var disposeCount: Int = 0
             private set
 
-        fun complete() {
-            deferred.complete(mockk(relaxed = true))
+        fun complete(result: ImageResult = mockk<SuccessResult>()) {
+            deferred.complete(result)
         }
 
         override fun dispose() {
@@ -56,6 +58,62 @@ class PagePrefetcherTest {
                 height = page.height,
             )
         }
+
+    @Test
+    fun `twelve settled pages submit eleven successful requests at depth three`() = runTest {
+        val pages = remotePages(12)
+        val indices = MutableSharedFlow<Int>(replay = 1)
+        val requests = mutableListOf<Any>()
+        val success = mockk<SuccessResult>()
+        val runner = launch {
+            runIncrementalPrefetch(pages, 3, indices, null, null, enqueuePage = { source ->
+                requests += source
+                FakeDisposable().apply { complete(success) }
+            })
+        }
+
+        for (index in pages.indices) {
+            indices.emit(index)
+            advanceTimeBy(240L)
+        }
+        assertEquals(pages.drop(1).map { it.source }, requests)
+
+        // Once the window has moved away, the disk entry may have been evicted.
+        indices.emit(0)
+        advanceTimeBy(240L)
+        assertEquals(pages.slice(1..3).map { it.source }, requests.drop(11))
+        runner.cancel()
+    }
+
+    @Test
+    fun `errors and timed out requests remain eligible in overlapping windows`() = runTest {
+        val pages = remotePages(5)
+        val indices = MutableSharedFlow<Int>(replay = 1)
+        val requests = mutableListOf<Any>()
+        val stalled = FakeDisposable()
+        val runner = launch {
+            runIncrementalPrefetch(
+                pages, 3, indices, null, null,
+                enqueuePage = { source ->
+                    requests += source
+                    when (requests.size) {
+                        2 -> FakeDisposable().apply { complete(mockk<ErrorResult>()) }
+                        3 -> stalled
+                        else -> FakeDisposable().apply { complete() }
+                    }
+                },
+                batchTimeoutMs = 50L,
+            )
+        }
+
+        indices.emit(0)
+        advanceTimeBy(240L)
+        assertTrue(stalled.isDisposed)
+        indices.emit(1)
+        advanceTimeBy(240L)
+        assertEquals(listOf(1, 2, 3, 2, 3, 4).map { pages[it].source }, requests)
+        runner.cancel()
+    }
 
     @Test
     fun `turning one page keeps overlapping lookahead requests alive and cancels only exited pages`() =

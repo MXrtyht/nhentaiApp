@@ -12,7 +12,6 @@ import com.example.nhentai.domain.repository.GalleryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,7 +23,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 
 /**
@@ -34,13 +32,8 @@ import javax.inject.Inject
  * memory cache is bounded, so the number of pages does not drive memory use --
  * only the number of pages visible at once does.
  *
- * # Downloaded galleries
- *
- * Each page is resolved to a downloaded file when one exists and to its URL
- * otherwise, so the same screen serves a gallery that was saved for offline
- * reading and one that is being streamed. The lookup happens once per page when
- * the list is built, rather than per draw: a long gallery would otherwise touch
- * the filesystem on every scroll frame.
+ * Offline reading uses local files and their saved dimensions. Online reading
+ * gets the image URLs and dimensions from the gallery API.
  */
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
@@ -152,49 +145,32 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Opens a gallery that is on disk, without contacting the server.
-     *
-     * Image dimensions are read from each file's header on [Dispatchers.IO] via
-     * `inJustDecodeBounds` with bounded concurrency ([HEADER_DECODE_CONCURRENCY]),
-     * allocating no pixel memory while avoiding sequential FUSE `open()` stalls
-     * before the first frame renders.
-     */
     private suspend fun loadFromDisk(onDisk: Map<Int, File>) {
+        val start = resolveStartIndex(onDisk.size)
+        val meta = downloadMetaStore.read(galleryId)?.takeIf { it.galleryId == galleryId }
         val pages = withContext(Dispatchers.IO) {
-            val entries = onDisk.toSortedMap().entries.toList()
-            val result = arrayOfNulls<ReaderPage>(entries.size)
-            val nextIndex = AtomicInteger(0)
-            coroutineScope {
-                // Fixed workers instead of one async per page: a 700-page offline
-                // gallery previously created 700 coroutine children just to keep
-                // eight header reads in flight.
-                repeat(minOf(HEADER_DECODE_CONCURRENCY, entries.size)) {
-                    launch {
-                        while (true) {
-                            val index = nextIndex.getAndIncrement()
-                            if (index >= entries.size) break
-                            val (number, file) = entries[index]
-                            val (width, height) = decodeImageBounds(file)
-                            result[index] = ReaderPage(
-                                number = number,
-                                source = file,
-                                width = width,
-                                height = height,
-                            )
-                        }
+            onDisk.toSortedMap().entries.mapIndexed { index, (number, file) ->
+                val size = meta?.pageSizes?.get(number)
+                when {
+                    size != null && size.width > 0 && size.height > 0 ->
+                        ReaderPage(number, file, size.width, size.height)
+                    // For older downloads, reserve accurate slots around the
+                    // resume position. Coil supplies the rest as pages enter view.
+                    index in (start - HEADER_RADIUS)..(start + HEADER_RADIUS) -> {
+                        val (width, height) = decodeImageBounds(file)
+                        ReaderPage(number, file, width, height)
                     }
+                    else -> ReaderPage(number, file, 0, 0)
                 }
             }
-            result.filterNotNull()
         }
 
         _uiState.update {
             it.copy(
                 isLoading = false,
                 pages = pages,
-                currentIndex = resolveStartIndex(pages.size),
-                galleryTitle = downloadTitle(),
+                currentIndex = start,
+                galleryTitle = meta?.title?.pretty.orEmpty(),
                 error = null,
             )
         }
@@ -302,13 +278,6 @@ class ReaderViewModel @Inject constructor(
         )
     }
 
-    /** Title from the saved metadata, so an offline reader still has a heading. */
-    private suspend fun downloadTitle(): String =
-        runCatching { downloadMetaStore.read(galleryId)?.title?.pretty }.getOrNull()
-            // The id alone -- the screen turns this into "Gallery 123" via a
-            // resource. A formatted string here would be stuck in English.
-            ?: ""
-
     companion object {
         const val ARG_GALLERY_ID = "gallery_id"
         const val ARG_PAGE = "page"
@@ -316,7 +285,7 @@ class ReaderViewModel @Inject constructor(
         /** True when the reader was opened from the downloads screen. */
         const val ARG_OFFLINE = "offline"
 
-        /** Bounded parallelism for reading image headers from external storage. */
-        private const val HEADER_DECODE_CONCURRENCY = 8
+        /** Maximum number of neighbours to probe on each side of the opening page. */
+        private const val HEADER_RADIUS = 2
     }
 }
