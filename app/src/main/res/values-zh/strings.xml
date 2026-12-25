@@ -480,5 +480,11 @@
         <item quantity="other">%1$d 个画廊</item>
     </plurals>
     <string name="archive_open">打开 ZIP / CBZ</string>
-    <string name="archive_read_error">无法读取压缩包，请选择含有图片且未加密的 ZIP 或 CBZ 文件。</string>
+    <string name="archive_read_error">无法解析压缩包。请确认文件已下载完整，格式为 ZIP 或 CBZ。</string>
+    <string name="archive_access_error">无法访问文件，请从下载页重新选择本地文件。</string>
+    <string name="archive_encrypted">压缩包内的图片已加密，请先解密。</string>
+    <string name="archive_no_images">没有找到支持的图片。</string>
+    <string name="archive_too_many">压缩包超过 20,000 个条目，请拆分后阅读。</string>
+    <string name="archive_stream_limit">文件来源仅支持顺序读取，临时缓存上限为 1 GiB。请保存到本机后重新打开。</string>
+    <string name="archive_cache_error">临时缓存失败。请检查可用空间，或保存到本机后打开。</string>
 </resources>

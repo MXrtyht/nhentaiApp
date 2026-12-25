@@ -21,6 +21,7 @@ retrofit = "3.0.0"
 okhttp = "5.5.1"
 kotlinxSerialization = "1.13.0"
 coil = "3.3.0"
+libarchive = "1.1.7"
 # MockK can mock final classes, which is what the view models depend on: the
 # stores and path helpers are concrete @Singleton types, not interfaces.
 mockk = "1.14.13"
@@ -72,6 +73,7 @@ androidx-hilt-compiler = { module = "androidx.hilt:hilt-compiler", version.ref =
 
 # Images
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
+libarchive = { module = "me.zhanghai.android.libarchive:library", version.ref = "libarchive" }
 coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 
 # Test

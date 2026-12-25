@@ -24,6 +24,7 @@ An unofficial Jetpack Compose client for the [nhentai](https://nhentai.net) v2 R
 ### 📖 Detail & Reader
 - Shared cover transition; JP/EN title toggle, long-press copy and multi-tag search.
 - Continuous vertical reader with pinch-to-zoom, per-page retry, sliding-window prefetch (paused on battery saver, capped on metered networks), `ColorMatrix` dimming, automatic reading-progress saving and immersive mode.
+- Open unencrypted ZIP and CBZ files (including ZIP64) from Downloads or a file manager. [libarchive-android](https://github.com/zhanghai/libarchive-android) reads local files on demand. Stream-only providers require a temporary copy capped at 1 GiB. Save larger streams locally first.
 
 ### ⬇️ Offline Downloads & Storage
 - Background per-gallery downloads with global concurrency and rate limits, resumable transfers, low-battery pause and fully offline reading.

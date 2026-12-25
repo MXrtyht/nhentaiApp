@@ -493,5 +493,11 @@
         <item quantity="other">%1$d galleries</item>
     </plurals>
     <string name="archive_open">Open ZIP / CBZ</string>
-    <string name="archive_read_error">Cannot read this archive. Choose an unencrypted ZIP or CBZ containing images.</string>
+    <string name="archive_read_error">Cannot parse this archive. Check that the ZIP or CBZ download is complete.</string>
+    <string name="archive_access_error">Cannot access this file. Select the local file again from Downloads.</string>
+    <string name="archive_encrypted">The images are encrypted. Decrypt the archive first.</string>
+    <string name="archive_no_images">No supported images found.</string>
+    <string name="archive_too_many">This archive exceeds 20,000 entries. Split it into smaller archives.</string>
+    <string name="archive_stream_limit">This source only supports streaming. Save the file locally to avoid the 1 GiB temporary cache limit.</string>
+    <string name="archive_cache_error">Could not cache this stream. Check free space or save the file locally.</string>
 </resources>
