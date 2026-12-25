@@ -1,5 +1,6 @@
 package com.example.nhentai
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.hardware.display.DisplayManager
@@ -19,6 +20,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.nhentai.data.preferences.ReaderPreferences
 import com.example.nhentai.ui.NhentaiApp
 import com.example.nhentai.ui.common.BASELINE_LOW_REFRESH_RATE_HZ
 import com.example.nhentai.ui.common.LanguageViewModel
@@ -30,11 +32,13 @@ import com.example.nhentai.ui.common.resolveIdleRevertDelayMs
 import com.example.nhentai.ui.common.resolveTargetDisplayMode
 import com.example.nhentai.ui.common.sameResolutionModes
 import com.example.nhentai.ui.common.shouldEnableDynamicIdleDrop
+import com.example.nhentai.ui.feature.reader.ArchiveReader
 import com.example.nhentai.ui.theme.NhentaiTheme
 import com.example.nhentai.ui.theme.ProvideLocalizedResources
 import com.example.nhentai.ui.theme.ThemeViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
+import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -61,6 +65,8 @@ import kotlinx.coroutines.launch
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject lateinit var readerPreferences: ReaderPreferences
 
     private var latestPreferredRefreshRateHz: Int = 0
     private var latestIdleRefreshRateDropEnabled: Boolean = true
@@ -162,7 +168,12 @@ class MainActivity : ComponentActivity() {
             ) {
                 ProvideLocalizedResources {
                     NhentaiTheme(settings = themeSettings) {
-                        NhentaiApp(onUserActivity = ::notifyUserInteraction)
+                        val archive = intent.data
+                        if (intent.action == Intent.ACTION_VIEW && archive != null) {
+                            ArchiveReader(archive, readerPreferences)
+                        } else {
+                            NhentaiApp(onUserActivity = ::notifyUserInteraction)
+                        }
                     }
                 }
             }

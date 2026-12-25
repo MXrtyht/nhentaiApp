@@ -1,5 +1,8 @@
 package com.example.nhentai.ui.feature.downloads
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -8,9 +11,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -48,8 +51,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +60,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nhentai.ui.common.trackUserActivity
 import kotlinx.coroutines.launch
+import com.example.nhentai.MainActivity
 import com.example.nhentai.R
 import com.example.nhentai.domain.model.Gallery
 import com.example.nhentai.ui.common.formatBytes
@@ -159,6 +163,7 @@ fun DownloadsRoute(
     }
 
     Scaffold(
+        topBar = { ArchivePicker() },
         modifier = modifier,
         // No automatic insets; see the note on FavoritesRoute -- the app's own
         // Scaffold already reserves the bottom bar, and applying the insets twice
@@ -180,8 +185,33 @@ fun DownloadsRoute(
             onRefresh = viewModel::refresh,
             chromeFraction = { chrome.fraction },
             nestedScrollConnection = chrome.nestedScrollConnection,
-            modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
+            modifier = Modifier.padding(innerPadding),
         )
+    }
+}
+
+@Composable
+private fun ArchivePicker() {
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            context.startActivity(
+                Intent(context, MainActivity::class.java)
+                    .setAction(Intent.ACTION_VIEW)
+                    .setData(uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            )
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+        TextButton(
+            // Providers frequently identify CBZ as a generic binary file.
+            onClick = { picker.launch(arrayOf("*/*")) },
+            modifier = Modifier.align(Alignment.End),
+        ) {
+            Text(stringResource(R.string.archive_open))
+        }
     }
 }
 
@@ -204,8 +234,6 @@ private fun DownloadsContent(
     chromeFraction: () -> Float = { 1f },
     nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {},
 ) {
-    val density = LocalDensity.current
-
     // The gallery the user has asked to delete, held until they confirm.
     //
     // Kept here rather than inside the card: the dialog outlives the card's
@@ -228,12 +256,6 @@ private fun DownloadsContent(
     // hard-coded offset.
     var pagerHeight by remember { mutableStateOf(PageBarDefaults.EstimatedHeight) }
 
-    // Status-bar height in dp, read as a number rather than applied as an inset
-    // modifier, because it has to combine with the grid's own content padding.
-    val statusBarInset = with(density) {
-        WindowInsets.statusBars.getTop(density).toDp()
-    }
-
     Box(modifier = modifier.fillMaxSize()) {
         // Wraps the empty state as well as the grid, unlike Favourites.
         //
@@ -248,7 +270,7 @@ private fun DownloadsContent(
         ) {
             if (uiState.isEmpty) {
                 Box(
-                    Modifier.fillMaxSize().statusBarsPadding(),
+                    Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
                     EmptyState(
@@ -267,9 +289,7 @@ private fun DownloadsContent(
                     contentPadding = PaddingValues(
                         start = GalleryGridDefaults.Spacing,
                         end = GalleryGridDefaults.Spacing,
-                        // No pill on this screen, so the status-bar inset is the
-                        // only thing kept at the top.
-                        top = statusBarInset,
+                        top = GalleryGridDefaults.Spacing,
                         // Reserve the bottom bar and pager's measured footprint so
                         // the last row is not hidden behind either.
                         bottom = BottomBarHeight + pagerHeight + GalleryGridDefaults.Spacing,

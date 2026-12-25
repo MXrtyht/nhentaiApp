@@ -492,4 +492,6 @@
         <item quantity="one">%1$d gallery</item>
         <item quantity="other">%1$d galleries</item>
     </plurals>
+    <string name="archive_open">Open ZIP / CBZ</string>
+    <string name="archive_read_error">Cannot read this archive. Choose an unencrypted ZIP or CBZ containing images.</string>
 </resources>
