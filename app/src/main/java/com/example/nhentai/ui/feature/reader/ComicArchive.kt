@@ -4,36 +4,38 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
-import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 private const val MAX_PAGE_BYTES = 64L * 1024 * 1024
-private const val MAX_ENTRIES = 20_000
+internal const val MAX_ENTRIES = 20_000
 private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "heic", "heif")
 
-/** Keep the central directory open for the reader's lifetime. Never extract entry paths. */
-internal class ComicArchive(private val zip: ZipFile) {
+internal class ArchiveEntry(val name: String, val size: Long, val open: () -> InputStream)
+
+/** Both sources share page filtering, ordering, cache keys and decompression limits. */
+internal class ComicArchive(entries: Sequence<ArchiveEntry>) {
+    constructor(zip: ZipFile) : this(
+        zip.also { require(it.size() <= MAX_ENTRIES) }.entries().asSequence().map { entry ->
+            ArchiveEntry(entry.name, entry.size) { zip.getInputStream(entry) }
+        },
+    )
+
     private val session = UUID.randomUUID()
-    val pages: List<Page> = index()
+    val pages: List<Page> = entries
+        .filter { entry ->
+            entry.size > 0 &&
+                entry.name.substringAfterLast('.', "").lowercase() in imageExtensions &&
+                entry.name.split('/').none { it.startsWith('.') || it == "__MACOSX" }
+        }
+        .sortedWith { a, b -> comparePaths(a.name, b.name) }
+        .mapIndexed { index, entry -> Page(entry, "archive:$session:$index") }
+        .toList()
+        .also { require(it.isNotEmpty()) }
 
-    private fun index(): List<Page> {
-        require(zip.size() <= MAX_ENTRIES)
-        return zip.entries().asSequence()
-            .filter { entry ->
-                !entry.isDirectory && entry.size > 0 &&
-                    entry.name.substringAfterLast('.', "").lowercase() in imageExtensions &&
-                    entry.name.split('/').none { it.startsWith('.') || it == "__MACOSX" }
-            }
-            .sortedWith { a, b -> comparePaths(a.name, b.name) }
-            .mapIndexed { index, entry -> Page(entry, "archive:$session:$index") }
-            .toList()
-            .also { require(it.isNotEmpty()) }
-    }
-
-    inner class Page(private val entry: ZipEntry, val cacheKey: String) {
+    class Page(private val entry: ArchiveEntry, val cacheKey: String) {
         fun open(): InputStream {
             if (entry.size > MAX_PAGE_BYTES) throw IOException("Page exceeds size limit")
-            return LimitedStream(zip.getInputStream(entry), entry.size)
+            return LimitedStream(entry.open(), entry.size)
         }
     }
 }

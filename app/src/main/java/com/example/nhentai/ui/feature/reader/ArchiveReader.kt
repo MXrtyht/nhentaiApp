@@ -33,7 +33,6 @@ import com.example.nhentai.data.preferences.ReaderSettings
 import com.example.nhentai.ui.common.LocalReaderRefreshRateScope
 import java.io.File
 import java.io.IOException
-import java.util.zip.ZipException
 import java.util.zip.ZipFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -59,14 +58,15 @@ internal val archiveFetcher = Fetcher.Factory<ComicArchive.Page> { page, options
 internal fun ArchiveReader(uri: Uri, preferences: ReaderPreferences) {
     val context = LocalContext.current
     var state by remember(uri) { mutableStateOf(ReaderUiState()) }
+    var errorMessage by remember(uri) { mutableStateOf(R.string.archive_read_error) }
     val settings by preferences.settings.collectAsStateWithLifecycle(ReaderSettings())
 
-    // Own the ZipFile inside the IO scope so cancellation during opening also closes it.
+    // Keep the backing file alive for asynchronous page requests until the reader exits.
     LaunchedEffect(uri) {
         try {
             withContext(Dispatchers.IO) {
-                openZip(context, uri).use { zip ->
-                    val pages = ComicArchive(zip).pages.mapIndexed { index, page ->
+                withArchive(context, uri) { archive ->
+                    val pages = archive.pages.mapIndexed { index, page ->
                         ReaderPage(index + 1, page, width = 0, height = 0)
                     }
                     withContext(Dispatchers.Main) {
@@ -77,6 +77,9 @@ internal fun ArchiveReader(uri: Uri, preferences: ReaderPreferences) {
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: ArchiveCacheFull) {
+            errorMessage = R.string.archive_cache_full
+            state = ReaderUiState(isLoading = false)
         } catch (_: Exception) {
             state = ReaderUiState(isLoading = false)
         }
@@ -95,7 +98,7 @@ internal fun ArchiveReader(uri: Uri, preferences: ReaderPreferences) {
                 modifier = Modifier.fillMaxSize(),
             )
             else -> Text(
-                stringResource(R.string.archive_read_error),
+                stringResource(errorMessage),
                 modifier = Modifier.padding(24.dp),
                 color = Color.White,
             )
@@ -103,47 +106,55 @@ internal fun ArchiveReader(uri: Uri, preferences: ReaderPreferences) {
     }
 }
 
-private const val MAX_STREAM_BYTES = 1024L * 1024 * 1024
-
-private suspend fun openZip(context: Context, uri: Uri): ZipFile {
+private suspend fun withArchive(
+    context: Context,
+    uri: Uri,
+    show: suspend (ComicArchive) -> Unit,
+) {
     require(uri.scheme == ContentResolver.SCHEME_CONTENT)
     val descriptor = requireNotNull(context.contentResolver.openFileDescriptor(uri, "r"))
     descriptor.use {
-        // ZipFile opens its own handle. Some SAF providers supply a pipe or a
-        // descriptor that cannot be reopened under the app's own credentials.
-        if (it.statSize >= 0) {
-            val path = File("/proc/self/fd/${it.fd}")
-            if (path.canRead()) {
-                try {
-                    return ZipFile(path)
-                } catch (invalid: ZipException) {
-                    throw invalid
-                } catch (_: IOException) {
-                    // Fall through to reading the original grant.
+        // Reopening through procfs may fail even though positional reads on the
+        // original grant work. Never reopen a pipe: opening a FIFO can block.
+        if (descriptor.statSize > 0) {
+            val path = File("/proc/self/fd/${descriptor.fd}")
+            val zip = try {
+                if (path.canRead()) ZipFile(path) else null
+            } catch (_: IOException) {
+                null
+            } catch (_: SecurityException) {
+                null
+            }
+            if (zip != null) {
+                zip.use {
+                    descriptor.close()
+                    return show(ComicArchive(zip))
                 }
             }
         }
-        val temp = File.createTempFile("reader-", ".zip", context.cacheDir)
-        try {
-            val jobContext = currentCoroutineContext()
-            runInterruptible {
-                val stream = ParcelFileDescriptor.AutoCloseInputStream(descriptor)
-                LimitedStream(stream, MAX_STREAM_BYTES).use { input ->
+        val job = currentCoroutineContext()
+        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
+            val positioned = input.channel.positionedZip()
+            if (positioned != null) {
+                val archive = ComicArchive(positioned.entries { job.ensureActive() })
+                return show(archive)
+            }
+
+            // Only copy when the provider cannot supply a usable random-access file.
+            val temp = File.createTempFile("reader-", ".zip", context.cacheDir)
+            val zip = try {
+                runInterruptible {
                     temp.outputStream().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            jobContext.ensureActive()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            output.write(buffer, 0, count)
-                        }
+                        copyArchive(input, output, { temp.usableSpace }) { job.ensureActive() }
                     }
                 }
+                input.close()
+                ZipFile(temp)
+            } finally {
+                // Android retains the open file until ZipFile.close().
+                temp.delete()
             }
-            return ZipFile(temp)
-        } finally {
-            // Android retains the open file until ZipFile.close().
-            temp.delete()
+            zip.use { show(ComicArchive(zip)) }
         }
     }
 }
