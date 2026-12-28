@@ -113,7 +113,8 @@ internal fun PageOverview(state: ReaderUiState, nav: OverviewState, progress: St
                 state = nav.grid,
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     transformOrigin = nav.pivot()
-                    val zoom = (1f + (1f - progress.value) * .32f) * nav.stretch
+                    val base = if (nav.showing) nav.stretch else nav.exitScale
+                    val zoom = base + (1f - progress.value) * (1.32f - base)
                     scaleX = zoom
                     scaleY = zoom
                 },

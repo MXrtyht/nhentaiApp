@@ -2,6 +2,7 @@ package com.example.nhentai.ui.feature.reader
 
 import com.example.nhentai.data.preferences.OverviewColumns
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -25,6 +26,49 @@ class ReaderNavigationTest {
                 assertEquals(next, columns)
             }
         }
+    }
+
+    @Test fun onePinchCommitsOnlyOneStepEvenIfItReverses() {
+        val levels = OverviewColumns.defaults
+        for ((from, to) in (listOf(0) + levels).zipWithNext()) {
+            val inward = PinchStep(levels)
+            assertEquals(to, inward.update(from, .25f))
+            assertTrue(inward.locked)
+            assertNull(inward.update(to, .4f))
+            assertNull(inward.update(to, 4f))
+            val outward = PinchStep(levels)
+            assertEquals(from, outward.update(to, 4f))
+            assertNull(outward.update(from, 4f))
+            assertNull(outward.update(from, .25f))
+        }
+    }
+
+    @Test fun noShrinkOrReboundAtTheLastConfiguredLevel() {
+        for (levels in listOf(OverviewColumns.defaults, listOf(3, 6), listOf(7))) {
+            val pinch = PinchStep(levels)
+            repeat(30) {
+                assertNull(pinch.update(levels.last(), .95f))
+                assertEquals(1f, pinch.stretch, 0f)
+            }
+        }
+    }
+
+    @Test fun liftingOneFingerEndsThePinchEvenBeforeThreshold() {
+        val pinch = PinchStep(OverviewColumns.defaults)
+        assertNull(pinch.update(5, .85f))
+        assertEquals(.94f, pinch.stretch, 0f)
+        pinch.finish()
+        assertNull(pinch.update(5, .8f))
+        assertEquals(8, PinchStep(OverviewColumns.defaults).update(5, .75f))
+    }
+
+    @Test fun onlyExcessPinchAfterDetailZoomAccumulates() {
+        val pinch = PinchStep(OverviewColumns.defaults)
+        assertNull(pinch.update(0, 1.5f, readerZoomed = true))
+        assertEquals(1f, pinch.stretch, 0f)
+        assertNull(pinch.update(0, .9f))
+        assertNull(pinch.update(0, .9f))
+        assertEquals(4, pinch.update(0, .9f))
     }
 
     @Test fun sliderReachesBothEndsAndClampsOvershoot() {

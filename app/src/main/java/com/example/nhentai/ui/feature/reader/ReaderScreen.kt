@@ -266,7 +266,7 @@ internal fun ReaderContent(
         Box(
             Modifier.fillMaxSize().graphicsLayer {
                 val progress = transition.value
-                val normal = nav.scale * if (nav.showing) 1f else nav.stretch
+                val normal = nav.scale * if (nav.showing) nav.entryScale else nav.stretch
                 val factor = 1f - progress * (1f - 1f / nav.lastColumns)
                 scaleX = normal * factor
                 scaleY = normal * factor

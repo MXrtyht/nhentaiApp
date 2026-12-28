@@ -29,6 +29,23 @@ class OverviewStateTest {
         verify(exactly = 1) { grid.requestScrollToItem(any(), any()) }
     }
 
+    @Test fun transitionsStartAtTheLastPinchScaleInsteadOfSnappingBack() {
+        every { grid.layoutInfo.visibleItemsInfo } returns emptyList()
+        val focus = Offset(350f, 700f)
+        nav.stretch = .94f
+        nav.setLevel(4, 125, focus)
+        assertEquals(.94f, nav.entryScale, 0f)
+        nav.setLevel(5, 125, focus)
+        assertEquals(.94f, requireNotNull(nav.reflow).scale, 0f)
+        nav.stretch = 1.06f
+        nav.setLevel(4, 125, focus)
+        assertEquals(1.06f, requireNotNull(nav.reflow).scale, 0f)
+        nav.jump(125)
+        assertEquals(1.06f, nav.exitScale, 0f)
+        assertEquals(1f, nav.stretch, 0f)
+        assertEquals(1f, nav.entryScale, 0f)
+    }
+
     @Test fun selectingAPageExitsAndResetsDetailZoom() {
         every { grid.layoutInfo.visibleItemsInfo } returns emptyList()
         nav.scale = 2f

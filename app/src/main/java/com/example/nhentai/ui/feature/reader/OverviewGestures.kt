@@ -42,6 +42,10 @@ internal class OverviewState(val list: LazyListState, val grid: LazyGridState) {
     var scale by mutableFloatStateOf(1f)
     var pan by mutableStateOf(Offset.Zero)
     var stretch by mutableFloatStateOf(1f)
+    var entryScale by mutableFloatStateOf(1f)
+        private set
+    var exitScale by mutableFloatStateOf(1f)
+        private set
     var pinching by mutableStateOf(false)
     var scrubbing by mutableStateOf(false)
     var viewport = IntSize.Zero
@@ -75,6 +79,10 @@ internal class OverviewState(val list: LazyListState, val grid: LazyGridState) {
         focus = point
         focusIndex = page
         val pos = geometry?.invoke(level)?.anchored(page, point.y - gridOrigin.y) ?: return
+        if (!showing) {
+            entryScale = stretch
+            exitScale = 1f
+        }
         reflow = if (showing) {
             GridReflow(grid.layoutInfo.visibleItemsInfo.associateBy { it.index }, pos, stretch)
         } else null
@@ -102,6 +110,8 @@ internal class OverviewState(val list: LazyListState, val grid: LazyGridState) {
 
     // The list stays mounted beneath the grid. Back needs no seek or progress update.
     fun dismiss() {
+        entryScale = 1f
+        exitScale = stretch
         columns = 0
         reflow = null
         stretch = 1f
@@ -109,28 +119,28 @@ internal class OverviewState(val list: LazyListState, val grid: LazyGridState) {
     }
 }
 
-/** One stable recognizer owns a pinch across both layouts, including multiple level changes. */
+/** One stable recognizer owns a pinch across both layouts, until all fingers lift. */
 internal fun Modifier.readerGestures(nav: OverviewState, levels: List<Int>) = pointerInput(nav, levels) {
     awaitEachGesture {
         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         var captured = false
         var anchor = -1
         var anchorPoint = Offset.Zero
-        var accumulated = 1f
+        val step = PinchStep(levels)
         var pendingPan = Offset.Zero
         var panning = false
-        var exited = false
         try {
             do {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val fingers = event.changes.count { it.pressed }
-                if (fingers >= 2 && !nav.scrubbing && !exited) {
-                    captured = true
-                    nav.pinching = true
-                }
-                if (exited || (captured && fingers < 2)) {
+                if (captured && fingers < 2) step.finish()
+                if (step.locked) {
                     event.changes.forEach { it.consume() }
                     continue
+                }
+                if (fingers >= 2 && !nav.scrubbing) {
+                    captured = true
+                    nav.pinching = true
                 }
                 if (!captured && (nav.showing || nav.scale <= 1f)) continue
                 if (captured && anchor < 0) {
@@ -144,6 +154,7 @@ internal fun Modifier.readerGestures(nav: OverviewState, levels: List<Int>) = po
                 val centroid = event.calculateCentroid()
                 if (centroid == Offset.Unspecified) continue
                 val zoom = if (captured) event.calculateZoom() else 1f
+                var gridZoom = zoom
                 if (!nav.showing) {
                     pendingPan += event.calculatePan()
                     if (!captured && !panning && pendingPan.getDistance() < viewConfiguration.touchSlop) continue
@@ -157,28 +168,15 @@ internal fun Modifier.readerGestures(nav: OverviewState, levels: List<Int>) = po
                     val slack = center * (next - 1)
                     nav.pan = Offset(pan.x.coerceIn(-slack.x, slack.x), pan.y.coerceIn(-slack.y, slack.y))
                     nav.scale = next
-                    if (captured) {
-                        accumulated = if (next > 1f) 1f else (accumulated * raw).coerceAtMost(1f)
-                        nav.stretch = accumulated.coerceIn(.8f, 1f)
-                        if (accumulated <= .78f) {
-                            nav.setLevel(levels.first(), anchor, anchorPoint)
-                            accumulated = 1f
-                            nav.stretch = 1f
-                        }
-                    }
-                } else if (captured) {
-                    accumulated = (accumulated * zoom).coerceIn(.65f, 1.5f)
-                    nav.stretch = accumulated.coerceIn(.85f, 1.18f)
-                    if (accumulated >= 1.28f || accumulated <= .78f) {
-                        val level = nextColumns(levels, nav.columns, accumulated > 1f)
-                        if (level == 0) {
-                            nav.jump(anchor)
-                            exited = true
-                        } else if (level != nav.columns) {
-                            nav.setLevel(level, anchor, anchorPoint)
-                        }
-                        accumulated = 1f
+                    gridZoom = raw
+                }
+                if (captured) {
+                    val target = step.update(nav.columns, gridZoom, !nav.showing && nav.scale > 1f)
+                    nav.stretch = step.stretch
+                    if (target != null) {
+                        if (target == 0) nav.jump(anchor) else nav.setLevel(target, anchor, anchorPoint)
                         nav.stretch = 1f
+                        nav.pinching = false
                     }
                 }
                 pendingPan = Offset.Zero

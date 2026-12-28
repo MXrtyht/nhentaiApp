@@ -33,3 +33,36 @@ internal fun nextColumns(levels: List<Int>, current: Int, zoomIn: Boolean): Int 
     if (zoomIn) return levels.lastOrNull { it < current } ?: 0
     return levels.firstOrNull { it > current } ?: current
 }
+
+/** One instance per touch sequence, from first down to last up, across both layouts. */
+internal class PinchStep(private val levels: List<Int>) {
+    private var ratio = 1f
+    var locked = false
+        private set
+    var stretch = 1f
+        private set
+
+    fun finish() {
+        locked = true
+    }
+
+    // In the reader, only the part of the pinch below normal page size counts.
+    fun update(columns: Int, zoom: Float, readerZoomed: Boolean = false): Int? {
+        if (locked || !zoom.isFinite() || zoom <= 0f) return null
+        val densest = columns >= levels.last()
+        ratio = when {
+            readerZoomed -> 1f
+            columns == 0 -> (ratio * zoom).coerceAtMost(1f)
+            else -> ratio * zoom
+        }
+        // At the last level there is no smaller grid to preview or bounce back from.
+        stretch = ratio.coerceIn(if (densest) 1f else .94f, 1.06f)
+        val target = when {
+            ratio <= .78f && !densest -> nextColumns(levels, columns, zoomIn = false)
+            ratio >= 1.28f && columns > 0 -> nextColumns(levels, columns, zoomIn = true)
+            else -> return null
+        }
+        finish()
+        return target
+    }
+}
