@@ -8,6 +8,9 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
+import coil3.decode.DataSource
+import coil3.intercept.Interceptor
+import coil3.request.SuccessResult
 import coil3.memory.MemoryCache
 import coil3.request.crossfade
 import com.example.nhentai.data.preferences.StorageLimit
@@ -16,6 +19,7 @@ import com.example.nhentai.data.storage.DiskCacheBudgetResolver
 import com.example.nhentai.di.AppStartup
 import dagger.hilt.android.HiltAndroidApp
 import okhttp3.OkHttpClient
+import okhttp3.Dispatcher
 import okio.Path.Companion.toOkioPath
 import java.io.File
 import javax.inject.Inject
@@ -65,12 +69,27 @@ class NhentaiApplication :
         appStartup.initialize()
     }
 
+    // Coil uses asynchronous calls. Share the media connection pool but keep the
+    // thumbnail queue separate from API and download scheduling.
+    private val imageHttpClient by lazy {
+        mediaHttpClient.newBuilder()
+            .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
+            .build()
+    }
+
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
+                add(Interceptor { chain ->
+                    val result = chain.proceed()
+                    if (result is SuccessResult && result.dataSource == DataSource.NETWORK) {
+                        appStartup.imageCacheGrew()
+                    }
+                    result
+                })
                 add(
                     coil3.network.okhttp.OkHttpNetworkFetcherFactory(
-                        callFactory = { mediaHttpClient },
+                        callFactory = { imageHttpClient },
                     ),
                 )
             }

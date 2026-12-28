@@ -13,6 +13,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -46,6 +47,27 @@ class PositionedZipTest {
         val n = minOf(dst.remaining(), chunk, size - pos.toInt())
         dst.put(this, pos.toInt(), n)
         n
+    }
+
+    @Test
+    fun persistentThumbnailKeysAgreeAcrossReadersAndInvalidateOnReplacement() {
+        val data = fixture()
+        val direct = ComicArchive(data.reader().entries(), "archiveA").pages.first()
+        val file = File.createTempFile("cache", ".cbz")
+        try {
+            file.writeBytes(data)
+            java.util.zip.ZipFile(file).use {
+                val reopened = ComicArchive(it, "archiveA").pages.first()
+                assertEquals(direct.thumbnailKey, reopened.thumbnailKey)
+                assertNotEquals(direct.cacheKey, reopened.cacheKey)
+                assertNotEquals(direct.thumbnailKey, ComicArchive(it, "archiveB").pages.first().thumbnailKey)
+            }
+        } finally {
+            file.delete()
+        }
+        deflated[0] = 42
+        val changed = ComicArchive(fixture().reader().entries(), "archiveA").pages.first()
+        assertNotEquals(direct.thumbnailKey, changed.thumbnailKey)
     }
 
     @Test

@@ -73,6 +73,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.example.nhentai.R
 import com.example.nhentai.data.preferences.ReaderPreferences
+import com.example.nhentai.data.storage.ArchiveThumbnailCache
 import com.example.nhentai.ui.common.LocalReaderRefreshRateScope
 import com.example.nhentai.ui.component.BannerMessage
 import com.example.nhentai.ui.component.BannerTone
@@ -206,6 +207,7 @@ internal fun ReaderContent(
     onToggleImmersive: () -> Unit,
     preferences: ReaderPreferences,
     modifier: Modifier = Modifier,
+    thumbnailCache: ArchiveThumbnailCache? = null,
 ) {
     // Continuous scroll rather than a snapping pager.
     //
@@ -218,6 +220,9 @@ internal fun ReaderContent(
         initialFirstVisibleItemIndex = state.currentIndex,
     )
 
+    val context = LocalContext.current
+    val thumbnails = remember(context, thumbnailCache) { ThumbnailLoader(context, thumbnailCache) }
+    LaunchedEffect(thumbnails) { thumbnails.writePending() }
     val grid = rememberLazyGridState()
     val nav = remember(listState, grid) { OverviewState(listState, grid) }
     val levels = state.overviewColumns
@@ -309,7 +314,7 @@ internal fun ReaderContent(
             }
         }
 
-        PageOverview(state, nav, transition)
+        PageOverview(state, nav, transition, thumbnails)
         AnimatedVisibility(
             visible = !state.isImmersive && !nav.showing,
             enter = fadeIn(),
@@ -317,6 +322,7 @@ internal fun ReaderContent(
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             ReaderControls(
+                thumbnails = thumbnails,
                 state = state,
                 onOverview = {
                     val center = Offset(nav.viewport.width / 2f, nav.viewport.height / 2f)

@@ -10,14 +10,14 @@ private const val MAX_PAGE_BYTES = 64L * 1024 * 1024
 internal const val MAX_ENTRIES = 20_000
 private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "heic", "heif")
 
-internal class ArchiveEntry(val name: String, val size: Long, val open: () -> InputStream)
+internal class ArchiveEntry(val name: String, val size: Long, val crc: Long, val open: () -> InputStream)
 
 /** Both sources share page filtering, ordering, cache keys and decompression limits. */
-internal class ComicArchive(entries: Sequence<ArchiveEntry>) {
-    constructor(zip: ZipFile) : this(
+internal class ComicArchive(entries: Sequence<ArchiveEntry>, identity: String? = null) {
+    constructor(zip: ZipFile, identity: String? = null) : this(
         zip.also { require(it.size() <= MAX_ENTRIES) }.entries().asSequence().map { entry ->
-            ArchiveEntry(entry.name, entry.size) { zip.getInputStream(entry) }
-        },
+            ArchiveEntry(entry.name, entry.size, entry.crc) { zip.getInputStream(entry) }
+        }, identity,
     )
 
     private val session = UUID.randomUUID()
@@ -28,11 +28,14 @@ internal class ComicArchive(entries: Sequence<ArchiveEntry>) {
                 entry.name.split('/').none { it.startsWith('.') || it == "__MACOSX" }
         }
         .sortedWith { a, b -> comparePaths(a.name, b.name) }
-        .mapIndexed { index, entry -> Page(entry, "archive:$session:$index") }
+        .mapIndexed { index, entry ->
+            val thumbnail = "zip:${identity ?: session}:$index:${entry.crc}:${entry.size}"
+            Page(entry, "archive:$session:$index", thumbnail)
+        }
         .toList()
         .also { require(it.isNotEmpty()) }
 
-    class Page(private val entry: ArchiveEntry, val cacheKey: String) {
+    class Page(private val entry: ArchiveEntry, val cacheKey: String, val thumbnailKey: String) {
         fun open(): InputStream {
             if (entry.size > MAX_PAGE_BYTES) throw IOException("Page exceeds size limit")
             return LimitedStream(entry.open(), entry.size)

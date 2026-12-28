@@ -140,7 +140,7 @@ internal class PositionedZip(
             valid(compressed <= dir.start - local - LOCAL_HEADER_BYTES)
             if (method == 0 || method == 8) {
                 valid(method != 0 || size == compressed)
-                yield(ArchiveEntry(name, size) { page(local, compressed, method, dir.start) })
+                yield(ArchiveEntry(name, size, h.u32(16)) { page(local, compressed, method, dir.start) })
             }
         }
     }

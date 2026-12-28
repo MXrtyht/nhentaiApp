@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.CircleShape
@@ -35,7 +36,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -44,69 +44,38 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import coil3.SingletonImageLoader
 import coil3.compose.asPainter
-import coil3.request.ImageRequest
-import coil3.request.SuccessResult
-import coil3.size.Scale
 import com.example.nhentai.R
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-
-// A dense grid may fit hundreds of cells. Do not enqueue hundreds of reads or decodes at once.
-private val thumbnailSlots = Semaphore(4)
-// A ZIP thumbnail requires decompressing a full source page. Leave decoder capacity
-// for the selected page when returning to the reader.
-private val archiveThumbnailSlots = Semaphore(2)
 
 @Composable
-internal fun PageThumbnail(
-    page: ReaderPage,
-    widthPx: Int,
-    dim: Boolean,
-    paused: Boolean = false,
-    preview: Boolean = false,
-) {
+internal fun ThumbnailImage(image: coil3.Image, dim: Boolean) {
     val context = LocalContext.current
-    val source = page.thumbnailUrl ?: page.source
-    var image by remember(source) { mutableStateOf<Painter?>(null) }
-    var loadedWidth by remember(source) { mutableStateOf(0) }
-    LaunchedEffect(source, widthPx, paused, preview) {
-        if (paused || loadedWidth >= widthPx) return@LaunchedEffect
-        // Let a rapid fling pass without enqueuing transient rows.
-        delay(if (preview) 100L else 55L)
-        val request = ImageRequest.Builder(context)
-            .data(source)
-            .size(widthPx, widthPx * 3 / 2)
-            .scale(Scale.FIT)
-            .apply {
-                if (source is ComicArchive.Page) {
-                    fetcherFactory(archiveFetcher)
-                    memoryCacheKey("${source.cacheKey}:thumb:$widthPx")
-                }
-            }.build()
-        val slots = if (source is ComicArchive.Page) archiveThumbnailSlots else thumbnailSlots
-        val result = slots.withPermit { SingletonImageLoader.get(context).execute(request) }
-        if (result is SuccessResult) {
-            image = result.image.asPainter(context)
-            loadedWidth = widthPx
-        }
+    Image(
+        painter = remember(image, context) { image.asPainter(context) },
+        contentDescription = null,
+        modifier = Modifier.fillMaxSize(),
+        contentScale = ContentScale.Fit,
+        colorFilter = if (dim) DimColorFilter else null,
+    )
+}
+
+@Composable
+private fun SeekThumbnail(loader: ThumbnailLoader, page: ReaderPage, dim: Boolean) {
+    var result by remember(page) { mutableStateOf(loader.cached(page, LARGE_THUMB)) }
+    LaunchedEffect(page, loader) {
+        if (result?.size == LARGE_THUMB) return@LaunchedEffect
+        delay(75)
+        loader.load(page, LARGE_THUMB) { result = it }
     }
-    image?.let {
-        Image(
-            painter = it,
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Fit,
-            colorFilter = if (dim) DimColorFilter else null,
-        )
-    }
+    result?.let { ThumbnailImage(it.image, dim) }
 }
 
 @Composable
 internal fun ReaderControls(
+    thumbnails: ThumbnailLoader,
     state: ReaderUiState,
     onOverview: () -> Unit,
     onSeek: (Int) -> Unit,
@@ -116,6 +85,15 @@ internal fun ReaderControls(
     val count = state.pageCount
     val shown = preview ?: state.currentIndex
     val fraction = shown.toFloat() / (count - 1).coerceAtLeast(1)
+    val labelStyle = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+    val measurer = rememberTextMeasurer()
+    val labelPixels = remember(count, labelStyle, measurer) {
+        val digits = count.toString().length
+        ('0'..'9').maxOf { digit ->
+            measurer.measure("${digit.toString().repeat(digits)} / $count", labelStyle, softWrap = false).size.width
+        }
+    }
+    val labelWidth = with(LocalDensity.current) { labelPixels.toDp() } + 26.dp
     val action = stringResource(R.string.reader_open_overview)
     val seek = stringResource(R.string.reader_seek)
     val accent = MaterialTheme.colorScheme.primaryContainer
@@ -175,11 +153,11 @@ internal fun ReaderControls(
                 }
             }
             Box(
-                Modifier.clip(CircleShape).clickable(onClickLabel = action, onClick = onOverview)
+                Modifier.width(labelWidth).clip(CircleShape).clickable(onClickLabel = action, onClick = onOverview)
                     .padding(horizontal = 12.dp).height(48.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(state.pageLabel, color = Color.White, style = MaterialTheme.typography.labelLarge)
+                Text("${shown + 1} / $count", color = Color.White, style = labelStyle, maxLines = 1, softWrap = false)
             }
         }
         preview?.let { index ->
@@ -191,12 +169,7 @@ internal fun ReaderControls(
                     .size(width, height).clip(RoundedCornerShape(12.dp))
                     .background(Color(0xF5212125)).padding(4.dp),
             ) {
-                PageThumbnail(
-                    state.pages[index],
-                    with(LocalDensity.current) { width.roundToPx().coerceIn(64, 512) },
-                    state.dimEnabled,
-                    preview = true,
-                )
+                SeekThumbnail(thumbnails, state.pages[index], state.dimEnabled)
                 Text(
                     "${index + 1} / $count",
                     Modifier.align(Alignment.BottomCenter).clip(CircleShape).background(Color(0xDB000000))

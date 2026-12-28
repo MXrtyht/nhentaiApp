@@ -21,6 +21,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.nhentai.data.preferences.ReaderPreferences
+import com.example.nhentai.data.storage.ArchiveThumbnailCache
 import com.example.nhentai.ui.NhentaiApp
 import com.example.nhentai.ui.common.BASELINE_LOW_REFRESH_RATE_HZ
 import com.example.nhentai.ui.common.LanguageViewModel
@@ -66,6 +67,7 @@ import kotlinx.coroutines.launch
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
+    @Inject lateinit var archiveThumbnails: ArchiveThumbnailCache
     @Inject lateinit var readerPreferences: ReaderPreferences
 
     private var latestPreferredRefreshRateHz: Int = 0
@@ -170,7 +172,7 @@ class MainActivity : ComponentActivity() {
                     NhentaiTheme(settings = themeSettings) {
                         val archive = intent.data
                         if (intent.action == Intent.ACTION_VIEW && archive != null) {
-                            ArchiveReader(archive, readerPreferences)
+                            ArchiveReader(archive, readerPreferences, archiveThumbnails)
                         } else {
                             NhentaiApp(onUserActivity = ::notifyUserInteraction)
                         }

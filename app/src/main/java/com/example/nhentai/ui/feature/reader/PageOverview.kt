@@ -35,7 +35,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import android.graphics.Paint
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -56,7 +60,7 @@ import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun PageOverview(state: ReaderUiState, nav: OverviewState, progress: State<Float>) {
+internal fun PageOverview(state: ReaderUiState, nav: OverviewState, progress: State<Float>, thumbnails: ThumbnailLoader) {
     val insets = WindowInsets.safeDrawing
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
@@ -82,7 +86,16 @@ internal fun PageOverview(state: ReaderUiState, nav: OverviewState, progress: St
         val rowHeight = with(density) { layout.rowPx.toDp() }
         val thumbWidth = (width / columns).coerceIn(32, 768)
         val dense = columns >= 9
-        val paused = nav.scrubbing
+        val denseLabels = remember(density.density, thumbWidth) {
+            (1..5).associateWith { length ->
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    textAlign = Paint.Align.CENTER
+                    color = android.graphics.Color.WHITE
+                    textSize = minOf(8 * density.density, (thumbWidth - 2f) / (length * .65f)).coerceAtLeast(4f)
+                }
+            }
+        }
+        val cells = rememberThumbnails(thumbnails, state.pages, thumbnailSize(thumbWidth), nav, layout, progress)
         val reflow = nav.reflow
         val morph = remember(reflow) { Animatable(0f) }
         LaunchedEffect(reflow) {
@@ -125,6 +138,7 @@ internal fun PageOverview(state: ReaderUiState, nav: OverviewState, progress: St
                     val shape = RoundedCornerShape(if (dense) 2.dp else 5.dp)
                     val label = stringResource(R.string.reader_cd_page_number, page.number)
                     val color = MaterialTheme.colorScheme.primary
+                    val digits = page.number.toString()
                     Box(
                         Modifier
                             .then(
@@ -155,31 +169,38 @@ internal fun PageOverview(state: ReaderUiState, nav: OverviewState, progress: St
                                 },
                             )
                             .height(rowHeight).padding(if (dense) .5.dp else 2.dp)
-                            .clip(shape)
+                            .then(if (dense) Modifier else Modifier.clip(shape))
                             .background(Color(0xFF232328))
                             .then(if (current) Modifier.border(2.dp, color, shape) else Modifier)
                             .semantics {
                                 contentDescription = label
                                 selected = current
                             }
-                            .clickable { nav.jump(index) },
+                            .clickable { nav.jump(index) }
+                            .then(
+                                if (dense) Modifier.denseLabel(
+                                    digits, denseLabels.getValue(digits.length.coerceAtMost(5)),
+                                    if (current) color else Color(0xC5000000),
+                                    if (current) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                ) else Modifier,
+                            ),
                     ) {
-                        PageThumbnail(page, thumbWidth, state.dimEnabled, paused)
-                        val digits = (index + 1).toString()
-                        val font = minOf(
-                            if (dense) 8f else 11f,
-                            (thumbWidth - 4 * density.density) / (digits.length * .65f * density.density),
-                        ).coerceAtLeast(4f)
-                        Text(
-                            digits,
-                            modifier = Modifier.align(Alignment.BottomCenter)
-                                .background(if (current) color else Color(0xC5000000), CircleShape)
-                                .padding(horizontal = if (dense) 1.dp else 4.dp, vertical = 1.dp),
-                            color = if (current) MaterialTheme.colorScheme.onPrimary else Color.White,
-                            fontSize = (font / density.fontScale).sp,
-                            lineHeight = ((font + 1) / density.fontScale).sp,
-                            maxLines = 1,
-                        )
+                        cells.Cell(index, state.dimEnabled)
+                        if (!dense) {
+                            val font = minOf(
+                                11f, (thumbWidth - 4 * density.density) / (digits.length * .65f * density.density),
+                            ).coerceAtLeast(4f)
+                            Text(
+                                digits,
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                                    .background(if (current) color else Color(0xC5000000), CircleShape)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                                color = if (current) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                fontSize = (font / density.fontScale).sp,
+                                lineHeight = ((font + 1) / density.fontScale).sp,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -195,6 +216,23 @@ internal fun PageOverview(state: ReaderUiState, nav: OverviewState, progress: St
                 FastScroll(nav, layout, Modifier.align(Alignment.CenterEnd))
             }
         }
+    }
+}
+
+// Reuse five paint sizes instead of laying out hundreds of Text composables.
+// The grid cell retains its own accessible page label and click action.
+private fun Modifier.denseLabel(text: String, paint: Paint, background: Color, foreground: Color) = drawWithCache {
+    val width = paint.measureText(text) + 2.dp.toPx()
+    val height = paint.descent() - paint.ascent() + 1.dp.toPx()
+    val baseline = size.height - paint.descent() - .5.dp.toPx()
+    onDrawWithContent {
+        drawContent()
+        drawRoundRect(
+            background, Offset((size.width - width) / 2, size.height - height),
+            androidx.compose.ui.geometry.Size(width, height), androidx.compose.ui.geometry.CornerRadius(height / 2),
+        )
+        paint.color = foreground.toArgb()
+        drawContext.canvas.nativeCanvas.drawText(text, size.width / 2, baseline, paint)
     }
 }
 

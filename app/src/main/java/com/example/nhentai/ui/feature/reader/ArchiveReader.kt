@@ -31,6 +31,7 @@ import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import com.example.nhentai.R
 import com.example.nhentai.data.preferences.ReaderPreferences
+import com.example.nhentai.data.storage.ArchiveThumbnailCache
 import com.example.nhentai.data.preferences.ReaderSettings
 import com.example.nhentai.ui.common.LocalReaderRefreshRateScope
 import java.io.File
@@ -43,6 +44,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import okio.ByteString.Companion.encodeUtf8
 import okio.buffer
 import okio.source
 
@@ -57,7 +59,7 @@ internal val archiveFetcher = Fetcher.Factory<ComicArchive.Page> { page, options
 }
 
 @Composable
-internal fun ArchiveReader(uri: Uri, preferences: ReaderPreferences) {
+internal fun ArchiveReader(uri: Uri, preferences: ReaderPreferences, thumbnails: ArchiveThumbnailCache) {
     val context = LocalContext.current
     var state by remember(uri) { mutableStateOf(ReaderUiState()) }
     var errorMessage by remember(uri) { mutableStateOf(R.string.archive_read_error) }
@@ -100,6 +102,7 @@ internal fun ArchiveReader(uri: Uri, preferences: ReaderPreferences) {
                 onPageChanged = { state = state.copy(currentIndex = it) },
                 onToggleImmersive = { state = state.copy(isImmersive = !state.isImmersive) },
                 preferences = preferences,
+                thumbnailCache = thumbnails,
                 modifier = Modifier.fillMaxSize(),
             )
             else -> Text(
@@ -118,6 +121,8 @@ private suspend fun withArchive(
 ) {
     require(uri.scheme == ContentResolver.SCHEME_CONTENT)
     val descriptor = requireNotNull(context.contentResolver.openFileDescriptor(uri, "r"))
+    // Keep identifiers opaque. Entry size and CRC distinguish a replacement at the same URI.
+    val identity = uri.toString().encodeUtf8().sha256().hex()
     descriptor.use {
         // Reopening through procfs may fail even though positional reads on the
         // original grant work. Never reopen a pipe: opening a FIFO can block.
@@ -134,7 +139,7 @@ private suspend fun withArchive(
             if (zip != null) {
                 zip.use {
                     descriptor.close()
-                    return show(ComicArchive(zip))
+                    return show(ComicArchive(zip, identity))
                 }
             }
         }
@@ -152,7 +157,7 @@ private suspend fun withArchive(
         }.use { source ->
             val positioned = source.positionedZip(length)
             if (positioned != null) {
-                val archive = ComicArchive(positioned.entries { job.ensureActive() })
+                val archive = ComicArchive(positioned.entries { job.ensureActive() }, identity)
                 return show(archive)
             }
         }
@@ -172,7 +177,7 @@ private suspend fun withArchive(
                 // Android retains the open file until ZipFile.close().
                 temp.delete()
             }
-            zip.use { show(ComicArchive(zip)) }
+            zip.use { show(ComicArchive(zip, identity)) }
         }
     }
 }
