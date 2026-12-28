@@ -373,9 +373,23 @@ class ReaderViewModelTest {
             val pages = viewModel.uiState.value.pages
             assertEquals(2, pages.size)
             assertFalse(pages[0].isLocal)
+            assertEquals(remotePages[0].thumbnailUrl, pages[0].thumbnailUrl)
+            assertEquals(remotePages[0].imageUrl, pages[0].source)
             assertEquals(1200, pages[0].width)
             assertEquals(1700, pages[0].height)
         }
+
+    @Test
+    fun `saved thumbnail levels are applied together with the reader dim setting`() = runTest {
+        every { preferences.settings } returns flowOf(
+            ReaderSettings(dimEnabled = true, overviewColumns = listOf(3, 7, 12)),
+        )
+        every { downloadPaths.existingPages(GALLERY_ID) } returns emptyMap()
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        assertEquals(listOf(3, 7, 12), viewModel.uiState.value.overviewColumns)
+        assertTrue(viewModel.uiState.value.dimEnabled)
+    }
 
     private companion object {
         const val GALLERY_ID = 42L

@@ -1,5 +1,6 @@
 package com.example.nhentai.ui.feature.reader
 
+import com.example.nhentai.data.preferences.OverviewColumns
 import com.example.nhentai.data.remote.ApiException
 import com.example.nhentai.domain.model.GalleryPage
 import java.io.File
@@ -21,6 +22,7 @@ data class ReaderPage(
     val source: Any,
     val width: Int,
     val height: Int,
+    val thumbnailUrl: String? = null,
 ) {
     /** True when this page is being read from disk rather than the network. */
     val isLocal: Boolean get() = source is File || source is ComicArchive.Page
@@ -73,6 +75,7 @@ data class ReaderUiState(
      * no guarantee they arrive in the same frame.
      */
     val dimEnabled: Boolean = false,
+    val overviewColumns: List<Int> = OverviewColumns.defaults,
 ) {
     val pageCount: Int get() = pages.size
     val hasPages: Boolean get() = pages.isNotEmpty()

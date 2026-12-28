@@ -45,6 +45,12 @@ class SettingsPreferencesHolder @Inject constructor(
         }
     }
 
+    fun setOverviewColumns(columns: List<Int>) {
+        viewModelScope.launch {
+            withContext(NonCancellable) { preferences.setOverviewColumns(columns) }
+        }
+    }
+
     fun setDimEnabled(enabled: Boolean) {
         viewModelScope.launch {
             withContext(NonCancellable) {

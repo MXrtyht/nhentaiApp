@@ -1,5 +1,7 @@
 package com.example.nhentai.ui.feature.reader
 
+import android.view.View
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,10 +11,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateCentroid
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -34,13 +33,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,13 +59,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import java.io.File
-import kotlin.math.abs
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -79,15 +73,15 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.example.nhentai.R
 import com.example.nhentai.data.preferences.ReaderPreferences
-import com.example.nhentai.domain.model.GalleryPage
+import com.example.nhentai.ui.common.LocalReaderRefreshRateScope
 import com.example.nhentai.ui.component.BannerMessage
 import com.example.nhentai.ui.component.BannerTone
 import com.example.nhentai.ui.component.EmptyState
 import com.example.nhentai.ui.component.ErrorState
 import com.example.nhentai.ui.component.LocalBannerQueue
-import com.example.nhentai.ui.common.LocalReaderRefreshRateScope
 import com.example.nhentai.ui.theme.LocalStatusBarAppearanceScope
 import com.example.nhentai.ui.theme.findActivity
+import java.io.File
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
@@ -224,9 +218,20 @@ internal fun ReaderContent(
         initialFirstVisibleItemIndex = state.currentIndex,
     )
 
+    val grid = rememberLazyGridState()
+    val nav = remember(listState, grid) { OverviewState(listState, grid) }
+    val levels = state.overviewColumns
+    BackHandler(enabled = nav.showing) { nav.dismiss() }
+    val transition = animateFloatAsState(
+        targetValue = if (nav.showing) 1f else 0f,
+        animationSpec = tween(230, easing = FastOutSlowInEasing),
+        label = "readerOverview",
+    )
+
     // Track the page the user is actually looking at: the one occupying the most
     // of the viewport, not simply the first one whose top edge is visible.
-    LaunchedEffect(listState) {
+    LaunchedEffect(listState, nav.showing) {
+        if (nav.showing) return@LaunchedEffect
         snapshotFlow {
             val info = listState.layoutInfo
             val viewport = info.viewportStartOffset..info.viewportEndOffset
@@ -244,173 +249,43 @@ internal fun ReaderContent(
 
     // Warm the disk cache for the page ahead so scrolling does not wait on the
     // network. See [PagePrefetcher] for why this targets disk, not memory.
-    PagePrefetcher(
-        pages = state.pages,
-        currentIndex = state.currentIndex,
-        preferences = preferences,
-    )
-
-    // Zoom belongs to the whole canvas, not to one page.
-    //
-    // Scaling a single page inside the list makes that one image swell in place
-    // while its neighbours stay put, which does not match how a reader is used --
-    // the user expects the whole strip of artwork to be pulled closer. So the
-    // transform is applied to the content layer as a whole and the pages are
-    // simply whatever the LazyColumn happens to be showing.
-    //
-    // All three of these are plain `mutableStateOf` read *only* inside lambda
-    // callbacks (graphicsLayer's block, the gesture loop). Reading them there does
-    // not subscribe the composition to them, so changing scale or offset during a
-    // drag re-draws the layer without recomposing -- and, crucially, without
-    // rebuilding the `pointerInput` node that is currently handling that drag. An
-    // earlier version derived `isZoomed` in composition and passed it to
-    // `userScrollEnabled`, which recomposed on the first pinch frame and tore down
-    // the in-flight gesture; that is what made one-finger panning after a zoom
-    // silently stop working.
-    val scaleState = remember { mutableFloatStateOf(1f) }
-    val offsetState = remember { mutableStateOf(Offset.Zero) }
-    val containerSizeState = remember { mutableStateOf(IntSize.Zero) }
-
-    /**
-     * Keeps the panned content inside the viewport.
-     *
-     * Everything here is in screen pixels. Scaling happens around the layer's
-     * centre, so on screen the content grows by `size * scale` and overflows the
-     * viewport by `size * (scale - 1)` in total -- half of that on each side is
-     * how far the centre may travel before an edge of the content would pull away
-     * from the corresponding edge of the screen.
-     *
-     * Each axis derives its allowance from its own measured size and the current
-     * scale, so the limit always matches what is actually on screen. No pixel
-     * count is hard-coded, and because both axes use the same formula (half the
-     * scale-induced overflow) a drag of the same length moves the content the same
-     * distance in either direction.
-     */
-    fun clampOffset(raw: Offset, scale: Float = scaleState.floatValue): Offset {
-        val size = containerSizeState.value
-        if (scale <= 1f || size.width == 0 || size.height == 0) return Offset.Zero
-
-        val slackX = size.width * (scale - 1f) / 2f
-        val slackY = size.height * (scale - 1f) / 2f
-        return Offset(
-            raw.x.coerceIn(-slackX, slackX),
-            raw.y.coerceIn(-slackY, slackY),
+    if (!nav.showing) {
+        PagePrefetcher(
+            pages = state.pages,
+            currentIndex = state.currentIndex,
+            preferences = preferences,
         )
     }
 
-    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+    // Keep both layouts in the same coordinate space so the gesture survives a mode change.
+    Box(
+        modifier.fillMaxSize().background(Color.Black)
+            .onSizeChanged { nav.viewport = it }
+            .readerGestures(nav, levels),
+    ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onSizeChanged { containerSizeState.value = it }
-                .graphicsLayer {
-                    // Read through the State objects so the layer re-draws when they
-                    // change, without recomposing this subtree.
-                    //
-                    // The scale is applied around the layer's centre (the default
-                    // transform origin), and `translationX/Y` are applied after
-                    // scaling in screen pixels -- matching `offsetState` directly.
-                    val s = scaleState.floatValue
-                    scaleX = s
-                    scaleY = s
-                    translationX = offsetState.value.x
-                    translationY = offsetState.value.y
-                }
-                // Gesture split between scrolling and zooming.
-                //
-                // At 1x a single finger belongs to the LazyColumn: this handler looks
-                // at the event but never consumes it, so the list scrolls as usual.
-                // Once a second finger lands, or the canvas is already zoomed, this
-                // handler owns the gesture and consumes it -- the list must not also
-                // react, which is why it is never given the option to scroll while
-                // zoomed (see the `userScrollEnabled` note on LazyColumn below).
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            awaitFirstDown(requireUnconsumed = false)
-                            var owning = false
-                            var pastTouchSlop = false
-
-                            do {
-                                val event = awaitPointerEvent()
-                                val pressedCount = event.changes.count { it.pressed }
-                                // Read the *live* scale. A pinch that just finished has
-                                // to be visible here, otherwise the next one-finger drag
-                                // still believes the canvas is at 1x and hands the
-                                // gesture back to the list instead of panning.
-                                val zoomed = scaleState.floatValue > 1f
-
-                                // A second finger always takes over as a zoom; while
-                                // zoomed, a single finger pans the canvas in either
-                                // direction.
-                                if (!owning && (pressedCount >= 2 || zoomed)) {
-                                    owning = true
-                                }
-
-                                if (owning) {
-                                    // calculatePan() already yields the centroid delta of
-                                    // whichever pointers are down, so with one finger it
-                                    // is that finger's drag and with two it is the pinch
-                                    // midpoint. Both cases pan the canvas.
-                                    val panChange = event.calculatePan()
-                                    val zoomChange = if (pressedCount >= 2) {
-                                        event.calculateZoom()
-                                    } else {
-                                        1f
-                                    }
-
-                                    if (!pastTouchSlop) {
-                                        val zoomMotion = abs(1 - zoomChange) * size.width
-                                        val panMotion = panChange.getDistance()
-                                        if (zoomMotion > viewConfiguration.touchSlop ||
-                                            panMotion > viewConfiguration.touchSlop
-                                        ) {
-                                            pastTouchSlop = true
-                                        }
-                                    }
-
-                                    if (pastTouchSlop) {
-                                        val oldScale = scaleState.floatValue
-                                        val nextScale = (oldScale * zoomChange)
-                                            .coerceIn(MIN_ZOOM, MAX_ZOOM)
-                                        val effectiveZoom = if (oldScale > 0f) {
-                                            nextScale / oldScale
-                                        } else {
-                                            1f
-                                        }
-                                        val sizePx = containerSizeState.value
-                                        val centroid = event.calculateCentroid(useCurrent = true)
-                                        val rawOffset = if (
-                                            centroid != Offset.Unspecified &&
-                                            sizePx.width > 0 &&
-                                            sizePx.height > 0
-                                        ) {
-                                            val center = Offset(
-                                                x = sizePx.width / 2f,
-                                                y = sizePx.height / 2f,
-                                            )
-                                            offsetState.value * effectiveZoom +
-                                                panChange * effectiveZoom +
-                                                (centroid - center) * (1f - effectiveZoom)
-                                        } else {
-                                            offsetState.value * effectiveZoom + panChange
-                                        }
-
-                                        scaleState.floatValue = nextScale
-                                        offsetState.value = if (nextScale <= 1f) {
-                                            Offset.Zero
-                                        } else {
-                                            clampOffset(rawOffset, nextScale)
-                                        }
-                                        // Consume so the list underneath cannot also
-                                        // treat this drag as a scroll.
-                                        event.changes.forEach { it.consume() }
-                                    }
-                                }
-                            } while (event.changes.any { it.pressed })
-                        }
-                    }
-                },
+            Modifier.fillMaxSize().graphicsLayer {
+                val progress = transition.value
+                val normal = nav.scale * if (nav.showing) 1f else nav.stretch
+                val factor = 1f - progress * (1f - 1f / nav.lastColumns)
+                scaleX = normal * factor
+                scaleY = normal * factor
+                val center = Offset(size.width / 2, size.height / 2)
+                val tile = if (progress > 0f && progress < 1f) {
+                    grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == nav.focusIndex }
+                } else null
+                val target = if (tile == null) nav.focus else nav.gridOrigin + Offset(
+                    tile.offset.x + tile.size.width / 2f,
+                    tile.offset.y + tile.size.height / 2f,
+                )
+                val page = if (tile != null) listState.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.index == nav.focusIndex } else null
+                val pageY = page?.let { it.offset + it.size / 2f } ?: center.y
+                translationX = nav.pan.x * factor + (target.x - center.x) * progress
+                translationY = nav.pan.y * factor +
+                    (target.y - center.y - (pageY - center.y) / nav.lastColumns) * progress
+                alpha = 1f - progress
+            },
         ) {
             LazyColumn(
                 state = listState,
@@ -419,12 +294,7 @@ internal fun ReaderContent(
                 // distinguishable from the next page's top edge. Without it two
                 // consecutive light pages read as a single continuous image.
                 verticalArrangement = Arrangement.spacedBy(PAGE_GAP),
-                // Note: scrolling is NOT switched off while zoomed. Driving
-                // `userScrollEnabled` from the zoom state would recompose this
-                // subtree the moment a pinch begins, which tears down the gesture
-                // node mid-drag and is what broke panning before. The outer handler
-                // already consumes the drag once it is zoomed, and a scroll
-                // container ignores pointer changes that arrive already consumed.
+                userScrollEnabled = !nav.showing,
             ) {
                 items(
                     items = state.pages,
@@ -433,23 +303,26 @@ internal fun ReaderContent(
                     ReaderPageContent(
                         initialPage = page,
                         dimEnabled = state.dimEnabled,
-                        onTap = onToggleImmersive,
+                        onTap = { if (!nav.showing) onToggleImmersive() },
                     )
                 }
             }
         }
 
-        // Chrome: page indicator at the bottom, title at the top. Both disappear
-        // in immersive mode so the artwork is unobstructed.
+        PageOverview(state, nav, transition)
         AnimatedVisibility(
-            visible = !state.isImmersive,
+            visible = !state.isImmersive && !nav.showing,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            PageIndicator(
-                label = state.pageLabel,
-                modifier = Modifier.padding(bottom = 24.dp),
+            ReaderControls(
+                state = state,
+                onOverview = {
+                    val center = Offset(nav.viewport.width / 2f, nav.viewport.height / 2f)
+                    nav.setLevel(levels.first(), state.currentIndex, center)
+                },
+                onSeek = nav::jump,
             )
         }
     }
@@ -658,10 +531,6 @@ private fun PageLoadErrorPrompt(
     }
 }
 
-/** Zoom limits for a page. */
-private const val MIN_ZOOM = 1f
-private const val MAX_ZOOM = 3f
-
 /** Duration of the GPU alpha fade-in when a page finishes decoding. */
 private const val PAGE_ENTRANCE_DURATION_MS = 220
 
@@ -684,7 +553,7 @@ private const val DIM_ALPHA = 0.45f
 private const val MAX_DECODE_HEIGHT_PX = 4096
 
 /** Single-pass RGB attenuation equivalent to compositing a [DIM_ALPHA] black scrim. */
-private val DimColorFilter: ColorFilter = ColorFilter.colorMatrix(
+internal val DimColorFilter: ColorFilter = ColorFilter.colorMatrix(
     ColorMatrix(
         floatArrayOf(
             1f - DIM_ALPHA, 0f, 0f, 0f, 0f,
@@ -769,22 +638,3 @@ private const val DEFAULT_ASPECT = 0.707f
 
 /** Vertical gap between consecutive pages. */
 private val PAGE_GAP = 2.dp
-
-@Composable
-private fun PageIndicator(
-    label: String,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xCC000000))
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = Color.White,
-        )
-    }
-}

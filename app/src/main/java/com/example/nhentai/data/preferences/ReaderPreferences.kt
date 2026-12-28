@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -68,6 +69,7 @@ data class ReaderSettings(
      * it did before any of this existed.
      */
     val showSearchFilter: Boolean = true,
+    val overviewColumns: List<Int> = OverviewColumns.defaults,
 )
 
 /**
@@ -95,12 +97,20 @@ class ReaderPreferences @Inject constructor(
                 prefetchPageCount = (prefs[KEY_PREFETCH_COUNT] ?: 1).coerceIn(MIN_PREFETCH, MAX_PREFETCH),
                 dimEnabled = prefs[KEY_DIM_ENABLED] ?: false,
                 showSearchFilter = prefs[KEY_SHOW_SEARCH_FILTER] ?: true,
+                overviewColumns = OverviewColumns.normalize(
+                    prefs[KEY_OVERVIEW_COLUMNS].orEmpty().mapNotNull { it.toIntOrNull() },
+                ),
             )
         }
         .distinctUntilChanged()
 
     suspend fun setPrefetchPageCount(count: Int) {
         dataStore.edit { it[KEY_PREFETCH_COUNT] = count.coerceIn(MIN_PREFETCH, MAX_PREFETCH) }
+    }
+
+    suspend fun setOverviewColumns(columns: List<Int>) {
+        val selected = OverviewColumns.normalize(columns).map { it.toString() }.toSet()
+        dataStore.edit { it[KEY_OVERVIEW_COLUMNS] = selected }
     }
 
     suspend fun setDimEnabled(enabled: Boolean) {
@@ -113,6 +123,7 @@ class ReaderPreferences @Inject constructor(
 
     private companion object {
         val KEY_PREFETCH_COUNT = intPreferencesKey("prefetch_page_count")
+        val KEY_OVERVIEW_COLUMNS = stringSetPreferencesKey("overview_columns")
         val KEY_DIM_ENABLED = booleanPreferencesKey("dim_enabled")
         val KEY_SHOW_SEARCH_FILTER = booleanPreferencesKey("show_search_filter")
 

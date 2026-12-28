@@ -104,6 +104,16 @@
     <string name="detail_err_download_generic">Could not start download</string>
 
     <!-- Reader -->
+    <string name="settings_overview_title">Thumbnail zoom levels</string>
+    <string name="settings_overview_summary">Thumbnails per row: %1$s</string>
+    <string name="settings_overview_hint">Choose the column counts for pinch zoom. Tap the page counter or pinch in to open the overview. Spread past the largest thumbnails to return to reading.</string>
+    <string name="settings_overview_empty">Choose at least one level.</string>
+    <string name="settings_overview_reset">Restore defaults</string>
+    <string name="reader_open_overview">Open page overview</string>
+    <string name="reader_seek">Go to page</string>
+    <string name="reader_fast_scroll">Scroll thumbnails</string>
+    <string name="reader_visible_range">%1$d–%2$d / %3$d</string>
+    <string name="reader_columns">%1$d per row</string>
     <string name="reader_cd_page_number">Page %1$d</string>
     <string name="reader_err_download_gone">This download is gone</string>
     <string name="reader_page_load_failed">Failed to load image</string>

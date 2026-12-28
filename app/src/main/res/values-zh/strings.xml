@@ -102,6 +102,16 @@
     <string name="detail_err_download_generic">无法开始下载</string>
 
     <!-- Reader -->
+    <string name="settings_overview_title">缩略图缩放档位</string>
+    <string name="settings_overview_summary">每行显示 %1$s 张</string>
+    <string name="settings_overview_hint">选择每个档位的列数。点击阅读页码或双指捏合进入总览，双指缩放切换档位。放大到最大后继续放大即可回到正文。</string>
+    <string name="settings_overview_empty">请至少保留一个档位。</string>
+    <string name="settings_overview_reset">恢复默认</string>
+    <string name="reader_open_overview">打开缩略图总览</string>
+    <string name="reader_seek">跳转到指定页</string>
+    <string name="reader_fast_scroll">快速滚动缩略图</string>
+    <string name="reader_visible_range">%1$d–%2$d / %3$d</string>
+    <string name="reader_columns">每行 %1$d 张</string>
     <string name="reader_cd_page_number">第 %1$d 页</string>
     <string name="reader_err_download_gone">这个下载已被删除</string>
     <string name="reader_page_load_failed">图片加载失败</string>

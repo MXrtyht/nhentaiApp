@@ -137,6 +137,7 @@ private fun PersonalizationSectionRoute(
         onFixedRefreshRateChange = themeViewModel::setFixedRefreshRateHz,
         onLanguageChange = languageViewModel::setLanguage,
         onPrefetchPageCountChange = preferencesHolder::setPrefetchPageCount,
+        onOverviewColumnsChange = preferencesHolder::setOverviewColumns,
         onDimEnabledChange = preferencesHolder::setDimEnabled,
         onShowSearchFilterChange = preferencesHolder::setShowSearchFilter,
     )

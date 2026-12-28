@@ -91,7 +91,10 @@ internal fun ArchiveReader(uri: Uri, preferences: ReaderPreferences) {
         when {
             state.isLoading -> CircularProgressIndicator()
             state.hasPages -> ReaderContent(
-                state = state.copy(dimEnabled = settings.dimEnabled),
+                state = state.copy(
+                    dimEnabled = settings.dimEnabled,
+                    overviewColumns = settings.overviewColumns,
+                ),
                 onPageChanged = { state = state.copy(currentIndex = it) },
                 onToggleImmersive = { state = state.copy(isImmersive = !state.isImmersive) },
                 preferences = preferences,

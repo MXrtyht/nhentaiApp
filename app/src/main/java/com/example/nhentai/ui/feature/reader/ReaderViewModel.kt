@@ -79,29 +79,17 @@ class ReaderViewModel @Inject constructor(
 
     init {
         load()
-        observeDim()
+        observeReaderSettings()
     }
 
-    /**
-     * Keeps [ReaderUiState.dimEnabled] in step with the preference.
-     *
-     * Subscribed here rather than read once at load: the reader can be left in the
-     * back stack while the user changes the switch, and coming back to a screen
-     * that still draws the old mask would be a setting that only half applied. The
-     * flow is collected for the life of the view model and writes a single boolean,
-     * so keeping it live costs nothing.
-     *
-     * The initial value would otherwise be `false` for one frame -- long enough to
-     * draw the artwork undimmed and then blink a mask over it -- so the state is
-     * updated as soon as DataStore emits, before the pages finish loading.
-     */
-    private fun observeDim() {
+    // The same subscription drives dimming and the user's ordered overview levels.
+    private fun observeReaderSettings() {
         viewModelScope.launch {
             preferences.settings
-                .map { it.dimEnabled }
+                .map { it.dimEnabled to it.overviewColumns }
                 .distinctUntilChanged()
-                .collect { enabled ->
-                    _uiState.update { it.copy(dimEnabled = enabled) }
+                .collect { (dim, columns) ->
+                    _uiState.update { it.copy(dimEnabled = dim, overviewColumns = columns) }
                 }
         }
     }
@@ -219,6 +207,7 @@ class ReaderViewModel @Inject constructor(
                     ReaderPage(
                         number = page.number,
                         source = page.imageUrl,
+                        thumbnailUrl = page.thumbnailUrl.takeIf { it.isNotBlank() },
                         width = page.width,
                         height = page.height,
                     )

@@ -68,6 +68,7 @@ fun PersonalizationSettingsSection(
     onFixedRefreshRateChange: (Int) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onPrefetchPageCountChange: (Int) -> Unit,
+    onOverviewColumnsChange: (List<Int>) -> Unit,
     onDimEnabledChange: (Boolean) -> Unit,
     onShowSearchFilterChange: (Boolean) -> Unit,
 ) {
@@ -287,6 +288,10 @@ fun PersonalizationSettingsSection(
                 )
             },
         )
+
+        SettingsDivider()
+
+        OverviewColumnsSetting(settings.overviewColumns, onOverviewColumnsChange)
 
         SettingsDivider()
 
