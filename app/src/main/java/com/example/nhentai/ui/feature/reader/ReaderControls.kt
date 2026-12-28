@@ -57,6 +57,9 @@ import kotlinx.coroutines.sync.withPermit
 
 // A dense grid may fit hundreds of cells. Do not enqueue hundreds of reads or decodes at once.
 private val thumbnailSlots = Semaphore(4)
+// A ZIP thumbnail requires decompressing a full source page. Leave decoder capacity
+// for the selected page when returning to the reader.
+private val archiveThumbnailSlots = Semaphore(2)
 
 @Composable
 internal fun PageThumbnail(
@@ -84,7 +87,8 @@ internal fun PageThumbnail(
                     memoryCacheKey("${source.cacheKey}:thumb:$widthPx")
                 }
             }.build()
-        val result = thumbnailSlots.withPermit { SingletonImageLoader.get(context).execute(request) }
+        val slots = if (source is ComicArchive.Page) archiveThumbnailSlots else thumbnailSlots
+        val result = slots.withPermit { SingletonImageLoader.get(context).execute(request) }
         if (result is SuccessResult) {
             image = result.image.asPainter(context)
             loadedWidth = widthPx

@@ -4,6 +4,8 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -119,7 +121,8 @@ private suspend fun withArchive(
     descriptor.use {
         // Reopening through procfs may fail even though positional reads on the
         // original grant work. Never reopen a pipe: opening a FIFO can block.
-        if (descriptor.statSize > 0) {
+        val length = descriptor.statSize
+        if (length > 0) {
             val path = File("/proc/self/fd/${descriptor.fd}")
             val zip = try {
                 if (path.canRead()) ZipFile(path) else null
@@ -136,13 +139,25 @@ private suspend fun withArchive(
             }
         }
         val job = currentCoroutineContext()
-        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
-            val positioned = input.channel.positionedZip()
+        // Coil may interrupt a decoder when a thumbnail leaves the grid. An interrupt
+        // on a shared FileChannel can close it for every page. Use positional reads on
+        // the original grant instead, with the reader as its sole owner.
+        val fd = descriptor.fileDescriptor
+        ArchiveSource { bytes, offset, count, position ->
+            try {
+                Os.pread(fd, bytes, offset, count, position)
+            } catch (e: ErrnoException) {
+                throw IOException(e)
+            }
+        }.use { source ->
+            val positioned = source.positionedZip(length)
             if (positioned != null) {
                 val archive = ComicArchive(positioned.entries { job.ensureActive() })
                 return show(archive)
             }
-
+        }
+        job.ensureActive()
+        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
             // Only copy when the provider cannot supply a usable random-access file.
             val temp = File.createTempFile("reader-", ".zip", context.cacheDir)
             val zip = try {

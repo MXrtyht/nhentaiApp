@@ -1,15 +1,18 @@
 package com.example.nhentai.ui.feature.reader
 
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder.LITTLE_ENDIAN
-import java.nio.channels.FileChannel
+import java.util.concurrent.locks.ReentrantReadWriteLock
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
 import java.util.zip.ZipException
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 private const val U32_MAX = 0xffff_ffffL
 private const val EOCD_BYTES = 22
@@ -23,17 +26,30 @@ private fun valid(condition: Boolean) {
 private fun ByteBuffer.u16(at: Int) = getShort(at).toInt() and 0xffff
 private fun ByteBuffer.u32(at: Int) = getInt(at).toLong() and U32_MAX
 
-// No relative seeks: parallel image requests must not move each other's cursor.
-// A positional probe leaves the original stream untouched for the pipe fallback.
-internal fun FileChannel.positionedZip(): PositionedZip? = try {
-    val length = size()
-    if (length > 0 && read(ByteBuffer.allocate(1), length - 1) == 1) {
-        PositionedZip(length, ::read)
-    } else null
-} catch (_: IOException) {
-    null
-} catch (_: UnsupportedOperationException) {
-    null
+/** Keep the grant alive through in-flight reads and reject late requests after disposal. */
+internal class ArchiveSource(
+    private val pread: (ByteArray, Int, Int, Long) -> Int,
+) : Closeable {
+    private val lock = ReentrantReadWriteLock()
+    private var closed = false
+
+    private fun readAt(dst: ByteBuffer, position: Long): Int = lock.read {
+        if (closed) throw IOException("Archive closed")
+        val n = pread(dst.array(), dst.arrayOffset() + dst.position(), dst.remaining(), position)
+        if (n > 0) dst.position(dst.position() + n)
+        n
+    }
+
+    // Leave the stream cursor untouched so a failed probe can fall back to copying.
+    fun positionedZip(length: Long): PositionedZip? = try {
+        if (length > 0 && readAt(ByteBuffer.allocate(1), length - 1) == 1) {
+            PositionedZip(length, ::readAt)
+        } else null
+    } catch (_: IOException) {
+        null
+    }
+
+    override fun close() = lock.write { closed = true }
 }
 
 /** Read-only Store/Deflate ZIP and ZIP64 reader over the provider's existing grant. */
