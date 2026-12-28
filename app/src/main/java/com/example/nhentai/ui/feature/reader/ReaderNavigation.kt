@@ -9,9 +9,42 @@ internal fun pageAt(fraction: Float, count: Int): Int =
 internal data class GridPosition(val first: Int, val offset: Int)
 
 /** Equal-height rows let us jump directly without measuring intervening thumbnails. */
-internal data class GridGeometry(val count: Int, val columns: Int, val rowPx: Int, val viewportPx: Int) {
-    private val rows = (count + columns - 1) / columns
+internal data class GridGeometry(
+    val count: Int,
+    val columns: Int,
+    val rowPx: Int,
+    val viewportPx: Int,
+    val widthPx: Int = columns * rowPx,
+    val rtl: Boolean = false,
+) {
+    val dense get() = columns >= 9
+    val cellWidth = widthPx.toFloat() / columns
+    val rows = (count + columns - 1) / columns
     val maxScroll = (rows.toLong() * rowPx - viewportPx).coerceAtLeast(0L)
+
+    fun rowStart(row: Int) = row * columns
+    fun rowEnd(row: Int) = minOf(count, rowStart(row + 1)) - 1
+    fun firstPage(scroll: Long) = rowStart((scroll / rowPx).toInt())
+    fun lastPage(scroll: Long) = rowEnd(((scroll + viewportPx - 1) / rowPx).toInt())
+
+    fun centerX(index: Int): Float {
+        val x = (index % columns + .5f) * cellWidth
+        return if (rtl) widthPx - x else x
+    }
+
+    fun centerY(index: Int, scroll: Long) = ((index / columns).toLong() * rowPx - scroll) + rowPx * .5f
+
+    fun pageAtX(row: Int, x: Float, nearest: Boolean = false): Int? {
+        if (row !in 0 until rows || (!nearest && (x < 0 || x >= widthPx))) return null
+        val col = (x / cellWidth).toInt().coerceIn(0, columns - 1)
+        val index = rowStart(row) + if (rtl) columns - 1 - col else col
+        return if (nearest) index.coerceAtMost(count - 1) else index.takeIf { it < count }
+    }
+
+    fun nearestPage(x: Float, y: Float, scroll: Long): Int {
+        val row = ((scroll + y) / rowPx).toInt().coerceIn(0, rows - 1)
+        return requireNotNull(pageAtX(row, x, nearest = true))
+    }
 
     fun scroll(first: Int, offset: Int) =
         ((first / columns).toLong() * rowPx + offset).coerceIn(0L, maxScroll)

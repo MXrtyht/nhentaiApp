@@ -224,7 +224,8 @@ internal fun ReaderContent(
     val thumbnails = remember(context, thumbnailCache) { ThumbnailLoader(context, thumbnailCache) }
     LaunchedEffect(thumbnails) { thumbnails.writePending() }
     val grid = rememberLazyGridState()
-    val nav = remember(listState, grid) { OverviewState(listState, grid) }
+    val denseRows = rememberLazyListState()
+    val nav = remember(listState, grid, denseRows) { OverviewState(listState, grid, denseRows) }
     val levels = state.overviewColumns
     BackHandler(enabled = nav.showing) { nav.dismiss() }
     val transition = animateFloatAsState(
@@ -276,13 +277,8 @@ internal fun ReaderContent(
                 scaleX = normal * factor
                 scaleY = normal * factor
                 val center = Offset(size.width / 2, size.height / 2)
-                val tile = if (progress > 0f && progress < 1f) {
-                    grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == nav.focusIndex }
-                } else null
-                val target = if (tile == null) nav.focus else nav.gridOrigin + Offset(
-                    tile.offset.x + tile.size.width / 2f,
-                    tile.offset.y + tile.size.height / 2f,
-                )
+                val tile = if (progress > 0f && progress < 1f) nav.tileCenter(nav.focusIndex) else null
+                val target = tile ?: nav.focus
                 val page = if (tile != null) listState.layoutInfo.visibleItemsInfo
                     .firstOrNull { it.index == nav.focusIndex } else null
                 val pageY = page?.let { it.offset + it.size / 2f } ?: center.y

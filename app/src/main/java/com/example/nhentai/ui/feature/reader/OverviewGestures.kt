@@ -6,7 +6,6 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -21,13 +20,29 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.abs
 
+/** Only the two layouts and their scroll offsets are needed during a zoom. */
 internal class GridReflow(
-    val previous: Map<Int, LazyGridItemInfo>,
-    val first: GridPosition,
+    val previous: GridGeometry,
+    val oldScroll: Long,
+    val newScroll: Long,
     val scale: Float,
-)
+    val pivot: Offset,
+) {
+    private val first = previous.firstPage(oldScroll)
+    private val last = previous.lastPage(oldScroll)
+    fun wasVisible(index: Int) = index in first..last
 
-internal class OverviewState(val list: LazyListState, val grid: LazyGridState) {
+    fun origin(index: Int): Offset {
+        val before = Offset(previous.centerX(index), previous.centerY(index, oldScroll))
+        return pivot + (before - pivot) * scale
+    }
+}
+
+internal class OverviewState(
+    val list: LazyListState,
+    val grid: LazyGridState,
+    val denseRows: LazyListState,
+) {
     var columns by mutableIntStateOf(0)
         private set
     val showing get() = columns > 0
@@ -68,27 +83,48 @@ internal class OverviewState(val list: LazyListState, val grid: LazyGridState) {
             }?.index ?: list.firstVisibleItemIndex
         }
         val local = point - gridOrigin
-        return grid.layoutInfo.visibleItemsInfo.minByOrNull {
-            val dx = local.x - it.offset.x - it.size.width * .5f
-            val dy = local.y - it.offset.y - it.size.height * .5f
-            dx * dx + dy * dy
-        }?.index ?: grid.firstVisibleItemIndex
+        val layout = geometry?.invoke(lastColumns) ?: return focusIndex
+        return layout.nearestPage(local.x, local.y, scroll(layout))
+    }
+
+    fun scroll(layout: GridGeometry): Long = if (layout.dense) {
+        layout.scroll(layout.rowStart(denseRows.firstVisibleItemIndex), denseRows.firstVisibleItemScrollOffset)
+    } else {
+        layout.scroll(grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+    }
+
+    fun scrolling(layout: GridGeometry) =
+        if (layout.dense) denseRows.isScrollInProgress else grid.isScrollInProgress
+
+    fun seek(layout: GridGeometry, pos: GridPosition) {
+        if (layout.dense) denseRows.requestScrollToItem(pos.first / layout.columns, pos.offset)
+        else grid.requestScrollToItem(pos.first, pos.offset)
+    }
+
+    fun tileCenter(index: Int): Offset? {
+        val layout = geometry?.invoke(lastColumns) ?: return null
+        val top = scroll(layout)
+        if (index !in layout.firstPage(top)..layout.lastPage(top)) return null
+        return gridOrigin + Offset(layout.centerX(index), layout.centerY(index, top))
     }
 
     fun setLevel(level: Int, page: Int, point: Offset) {
         focus = point
         focusIndex = page
-        val pos = geometry?.invoke(level)?.anchored(page, point.y - gridOrigin.y) ?: return
+        val geometry = geometry ?: return
+        val layout = geometry(level)
+        val pos = layout.anchored(page, point.y - gridOrigin.y)
         if (!showing) {
             entryScale = stretch
             exitScale = 1f
         }
         reflow = if (showing) {
-            GridReflow(grid.layoutInfo.visibleItemsInfo.associateBy { it.index }, pos, stretch)
+            val previous = geometry(lastColumns)
+            GridReflow(previous, scroll(previous), layout.scroll(pos.first, pos.offset), stretch, point - gridOrigin)
         } else null
         lastColumns = level
         columns = level
-        grid.requestScrollToItem(pos.first, pos.offset)
+        seek(layout, pos)
     }
 
     fun finishReflow() {
@@ -100,9 +136,7 @@ internal class OverviewState(val list: LazyListState, val grid: LazyGridState) {
         pan = Offset.Zero
         if (showing) {
             focusIndex = index
-            grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.let {
-                focus = gridOrigin + Offset(it.offset.x + it.size.width / 2f, it.offset.y + it.size.height / 2f)
-            }
+            tileCenter(index)?.let { focus = it }
         }
         list.requestScrollToItem(index)
         dismiss()

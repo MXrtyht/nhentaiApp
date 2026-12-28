@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -35,11 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import android.graphics.Paint
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -47,11 +42,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.nhentai.R
@@ -74,6 +72,7 @@ internal fun PageOverview(state: ReaderUiState, nav: OverviewState, progress: St
         val count = state.pageCount
         fun geometry(columns: Int) = GridGeometry(
             count, columns, (width * 1.42f / columns).roundToInt().coerceAtLeast(1), height,
+            width, direction == LayoutDirection.Rtl,
         )
         SideEffect {
             nav.gridOrigin = Offset(side.toFloat(), top.toFloat())
@@ -85,16 +84,6 @@ internal fun PageOverview(state: ReaderUiState, nav: OverviewState, progress: St
         val layout = geometry(columns)
         val rowHeight = with(density) { layout.rowPx.toDp() }
         val thumbWidth = (width / columns).coerceIn(32, 768)
-        val dense = columns >= 9
-        val denseLabels = remember(density.density, thumbWidth) {
-            (1..5).associateWith { length ->
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    textAlign = Paint.Align.CENTER
-                    color = android.graphics.Color.WHITE
-                    textSize = minOf(8 * density.density, (thumbWidth - 2f) / (length * .65f)).coerceAtLeast(4f)
-                }
-            }
-        }
         val cells = rememberThumbnails(thumbnails, state.pages, thumbnailSize(thumbWidth), nav, layout, progress)
         val reflow = nav.reflow
         val morph = remember(reflow) { Animatable(0f) }
@@ -121,72 +110,51 @@ internal fun PageOverview(state: ReaderUiState, nav: OverviewState, progress: St
                     top = with(density) { top.toDp() }, bottom = with(density) { bottom.toDp() },
                 ),
         ) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns),
-                state = nav.grid,
-                modifier = Modifier.fillMaxSize().graphicsLayer {
-                    transformOrigin = nav.pivot()
-                    val base = if (nav.showing) nav.stretch else nav.exitScale
-                    val zoom = base + (1f - progress.value) * (1.32f - base)
-                    scaleX = zoom
-                    scaleY = zoom
-                },
-            ) {
-                items(count, key = { state.pages[it].number }) { index ->
-                    val page = state.pages[index]
-                    val current = index == state.currentIndex
-                    val shape = RoundedCornerShape(if (dense) 2.dp else 5.dp)
-                    val label = stringResource(R.string.reader_cd_page_number, page.number)
-                    val color = MaterialTheme.colorScheme.primary
-                    val digits = page.number.toString()
-                    Box(
-                        Modifier
-                            .then(
-                                if (reflow == null) Modifier else Modifier.graphicsLayer {
-                                    val before = reflow.previous[index]
-                                    val t = 1f - morph.value
-                                    if (before == null) {
-                                        alpha = 1f - t
-                                    } else {
-                                        // Keep each page moving from its previous cell, even when
-                                        // requesting a new first row resets Compose's item animator.
-                                        val from = Offset(
-                                            before.offset.x + before.size.width * .5f,
-                                            before.offset.y + before.size.height * .5f,
-                                        )
-                                        val center = nav.focus - nav.gridOrigin
-                                        val start = center + (from - center) * reflow.scale
-                                        val end = Offset(
-                                            (index % columns + .5f) * width / columns,
-                                            ((index - reflow.first.first) / columns + .5f) * layout.rowPx -
-                                                reflow.first.offset,
-                                        )
-                                        translationX = (start.x - end.x) * t
-                                        translationY = (start.y - end.y) * t
-                                        scaleX = 1f + (before.size.width * reflow.scale / size.width - 1f) * t
-                                        scaleY = scaleX
-                                    }
-                                },
-                            )
-                            .height(rowHeight).padding(if (dense) .5.dp else 2.dp)
-                            .then(if (dense) Modifier else Modifier.clip(shape))
-                            .background(Color(0xFF232328))
-                            .then(if (current) Modifier.border(2.dp, color, shape) else Modifier)
-                            .semantics {
-                                contentDescription = label
-                                selected = current
-                            }
-                            .clickable { nav.jump(index) }
-                            .then(
-                                if (dense) Modifier.denseLabel(
-                                    digits, denseLabels.getValue(digits.length.coerceAtMost(5)),
-                                    if (current) color else Color(0xC5000000),
-                                    if (current) MaterialTheme.colorScheme.onPrimary else Color.White,
-                                ) else Modifier,
-                            ),
-                    ) {
-                        cells.Cell(index, state.dimEnabled)
-                        if (!dense) {
+            val content = Modifier.fillMaxSize().graphicsLayer {
+                transformOrigin = nav.pivot()
+                val base = if (nav.showing) nav.stretch else nav.exitScale
+                val zoom = base + (1f - progress.value) * (1.32f - base)
+                scaleX = zoom
+                scaleY = zoom
+            }
+            if (layout.dense) {
+                DenseOverview(state, nav, layout, cells, reflow, morph.asState(), content)
+            } else {
+                LazyVerticalGrid(columns = GridCells.Fixed(columns), state = nav.grid, modifier = content) {
+                    items(count, key = { state.pages[it].number }) { index ->
+                        val page = state.pages[index]
+                        val current = index == state.currentIndex
+                        val shape = RoundedCornerShape(5.dp)
+                        val label = stringResource(R.string.reader_cd_page_number, page.number)
+                        val color = MaterialTheme.colorScheme.primary
+                        val digits = page.number.toString()
+                        Box(
+                            Modifier
+                                .then(
+                                    if (reflow == null) Modifier else Modifier.graphicsLayer {
+                                        val t = 1f - morph.value
+                                        if (!reflow.wasVisible(index)) {
+                                            alpha = 1f - t
+                                        } else {
+                                            val start = reflow.origin(index)
+                                            translationX = (start.x - layout.centerX(index)) * t
+                                            translationY = (start.y - layout.centerY(index, reflow.newScroll)) * t
+                                            scaleX = 1f + (reflow.previous.cellWidth * reflow.scale / size.width - 1f) * t
+                                            scaleY = scaleX
+                                        }
+                                    },
+                                )
+                                .height(rowHeight).padding(2.dp)
+                                .clip(shape)
+                                .background(Color(0xFF232328))
+                                .then(if (current) Modifier.border(2.dp, color, shape) else Modifier)
+                                .semantics {
+                                    contentDescription = label
+                                    selected = current
+                                }
+                                .clickable { nav.jump(index) },
+                        ) {
+                            cells.Cell(index, state.dimEnabled)
                             val font = minOf(
                                 11f, (thumbWidth - 4 * density.density) / (digits.length * .65f * density.density),
                             ).coerceAtLeast(4f)
@@ -219,27 +187,9 @@ internal fun PageOverview(state: ReaderUiState, nav: OverviewState, progress: St
     }
 }
 
-// Reuse five paint sizes instead of laying out hundreds of Text composables.
-// The grid cell retains its own accessible page label and click action.
-private fun Modifier.denseLabel(text: String, paint: Paint, background: Color, foreground: Color) = drawWithCache {
-    val width = paint.measureText(text) + 2.dp.toPx()
-    val height = paint.descent() - paint.ascent() + 1.dp.toPx()
-    val baseline = size.height - paint.descent() - .5.dp.toPx()
-    onDrawWithContent {
-        drawContent()
-        drawRoundRect(
-            background, Offset((size.width - width) / 2, size.height - height),
-            androidx.compose.ui.geometry.Size(width, height), androidx.compose.ui.geometry.CornerRadius(height / 2),
-        )
-        paint.color = foreground.toArgb()
-        drawContext.canvas.nativeCanvas.drawText(text, size.width / 2, baseline, paint)
-    }
-}
-
 @Composable
 private fun FastScroll(nav: OverviewState, layout: GridGeometry, modifier: Modifier) {
-    val grid = nav.grid
-    val scrolling = grid.isScrollInProgress
+    val scrolling = nav.scrolling(layout)
     var visible by remember { mutableStateOf(true) }
     LaunchedEffect(scrolling, nav.scrubbing) {
         visible = true
@@ -251,10 +201,10 @@ private fun FastScroll(nav: OverviewState, layout: GridGeometry, modifier: Modif
     val opacity by animateFloatAsState(if (visible) 1f else 0f, tween(160), label = "rail")
     val thumbPx = with(LocalDensity.current) { 48.dp.roundToPx() }.coerceAtMost(layout.viewportPx)
     val travel = (layout.viewportPx - thumbPx).coerceAtLeast(1)
-    fun fraction() = layout.fraction(grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+    fun fraction() = nav.scroll(layout).toFloat() / layout.maxScroll
     fun seek(value: Float) {
         val p = layout.position((value.coerceIn(0f, 1f) * layout.maxScroll).roundToLong())
-        grid.requestScrollToItem(p.first, p.offset)
+        nav.seek(layout, p)
     }
     val label = stringResource(R.string.reader_fast_scroll)
     // Only the thumb owns pointer input. Invisible or unused parts of the rail must
@@ -268,7 +218,6 @@ private fun FastScroll(nav: OverviewState, layout: GridGeometry, modifier: Modif
                     contentDescription = label
                     setProgress { seek(it); true }
                 }
-                .progressSemantics(fraction())
                 .pointerInput(layout, travel) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
@@ -303,14 +252,12 @@ private fun FastScroll(nav: OverviewState, layout: GridGeometry, modifier: Modif
         }
     }
     if (nav.scrubbing) {
-        val visiblePages = grid.layoutInfo.visibleItemsInfo.filter {
-            it.offset.y < layout.viewportPx && it.offset.y + it.size.height > 0
-        }
-        if (visiblePages.isNotEmpty()) {
+        val top = nav.scroll(layout)
+        if (layout.count > 0) {
             Text(
                 stringResource(
-                    R.string.reader_visible_range, visiblePages.minOf { it.index } + 1,
-                    visiblePages.maxOf { it.index } + 1, layout.count,
+                    R.string.reader_visible_range, layout.firstPage(top) + 1,
+                    layout.lastPage(top) + 1, layout.count,
                 ),
                 modifier.offset { IntOffset(0, ((fraction() - .5f) * travel).roundToInt()) }
                     .padding(end = 28.dp).background(Color(0xF0202025), CircleShape)

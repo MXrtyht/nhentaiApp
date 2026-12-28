@@ -104,4 +104,37 @@ class ReaderNavigationTest {
             }
         }
     }
+
+    @Test fun denseHitTestingWorksAcrossWidthsAndPartialRows() {
+        for (columns in 9..16) for (rtl in listOf(true, false)) {
+            val geometry = GridGeometry(901, columns, 97, 1601, 1073, rtl)
+            assertTrue(geometry.dense)
+            for (index in 0..900) {
+                val row = index / columns
+                val x = geometry.centerX(index)
+                assertEquals(index, geometry.pageAtX(row, x))
+                val scroll = geometry.scroll(index, 0)
+                assertEquals(index, geometry.nearestPage(x, geometry.centerY(index, scroll), scroll))
+            }
+            assertNull(geometry.pageAtX(0, 1073f))
+            assertNull(geometry.pageAtX(geometry.rows, 0f))
+            if (901 % columns != 0) {
+                val emptyX = geometry.centerX(901)
+                assertNull(geometry.pageAtX(geometry.rows - 1, emptyX))
+                assertEquals(900, geometry.pageAtX(geometry.rows - 1, emptyX, nearest = true))
+            }
+        }
+    }
+
+    @Test fun visiblePageRangeExcludesRowsExactlyOutsideTheViewport() {
+        val geometry = GridGeometry(901, 16, 96, 96 * 23, 1080)
+        assertEquals(0, geometry.firstPage(0))
+        assertEquals(367, geometry.lastPage(0))
+        assertEquals(383, geometry.lastPage(1))
+        assertEquals(16, geometry.firstPage(96))
+        assertEquals(383, geometry.lastPage(96))
+        assertEquals(900, geometry.lastPage(geometry.maxScroll))
+        assertEquals(4, GridGeometry(5, 16, 96, 2000).lastPage(0))
+        assertTrue(!GridGeometry(901, 8, 100, 2000).dense)
+    }
 }

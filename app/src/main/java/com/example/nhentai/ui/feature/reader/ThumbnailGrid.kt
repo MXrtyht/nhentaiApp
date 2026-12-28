@@ -30,71 +30,57 @@ internal fun concurrency(columns: Int, local: Boolean, motion: Movement): Int {
     return if (motion == Movement.Slow) max / 2 else max
 }
 
-internal data class ThumbnailWindow(
-    val first: Int, val last: Int, val motion: Movement, val forward: Boolean, val focus: Int,
-) {
-    fun priority(columns: Int, count: Int): List<Int> {
-        if (motion == Movement.Paused || first > last) return emptyList()
-        val order = ArrayList<Int>()
-        val middle = (first + last) / 2
-        if (focus in first..last) order.add(focus)
-        fun add(index: Int) {
-            if (index in first..last && index != focus) order.add(index)
-        }
-        if (motion == Movement.Idle) {
-            add(middle)
-            for (i in 1..(last - middle)) {
-                add(middle + i)
-                add(middle - i)
-            }
-            // At most one row ahead. Do not speculate until all visible work is queued.
-            for (i in 1..columns) {
-                val next = if (forward) last + i else first - i
-                if (next in 0 until count) order.add(next)
-            }
-        } else {
-            for (i in first..last) add(if (forward) last - (i - first) else i)
-        }
-        return order
-    }
+internal interface ThumbnailSink {
+    fun show(index: Int, image: Thumbnail)
+    fun ready(index: Int, size: Int): Boolean
 }
 
-/** One visible-window queue per grid. Cells subscribe only to their own image updates. */
+/** Each dense row shares a single sink. Only the ordinary grid has one composition per cell. */
 internal class ThumbnailGrid(
     private val loader: ThumbnailLoader,
     private val pages: List<ReaderPage>,
     private val size: Int,
 ) {
-    private val subscribers = mutableMapOf<Int, (Thumbnail) -> Unit>()
+    private val subscribers = arrayOfNulls<ThumbnailSink>(pages.size)
+
+    fun attach(index: Int, sink: ThumbnailSink) {
+        subscribers[index] = sink
+        loader.cached(pages[index], size)?.let { sink.show(index, it) }
+    }
+
+    fun detach(index: Int, sink: ThumbnailSink) {
+        if (subscribers[index] === sink) subscribers[index] = null
+    }
 
     @Composable
     fun Cell(index: Int, dim: Boolean) {
-        val result = remember(this, index) { mutableStateOf(loader.cached(pages[index], size)) }
+        val result = remember(this, index) { mutableStateOf<Thumbnail?>(null) }
         DisposableEffect(this, index) {
-            subscribers[index] = { value ->
-                if ((result.value?.size ?: 0) < value.size) result.value = value
+            val sink = object : ThumbnailSink {
+                override fun ready(index: Int, size: Int) = (result.value?.size ?: 0) >= size
+                override fun show(index: Int, image: Thumbnail) {
+                    if (!ready(index, image.size)) result.value = image
+                }
             }
-            // Cover completion between composing and attaching a cell.
-            loader.cached(pages[index], size)?.let { subscribers[index]?.invoke(it) }
-            onDispose { subscribers.remove(index) }
+            attach(index, sink)
+            onDispose { detach(index, sink) }
         }
         result.value?.let { ThumbnailImage(it.image, dim) }
     }
 
     suspend fun run(nav: OverviewState, layout: GridGeometry, progress: State<Float>) = coroutineScope {
         val local = pages.first().isLocal
-        val grid = nav.grid
         val updates = Channel<Pair<Int, Thumbnail>>(24)
-        val windows = Channel<ThumbnailWindow>(Channel.CONFLATED)
+        var latest: ThumbnailWindow? = null
         val wake = Channel<Unit>(Channel.CONFLATED)
         launch {
             while (true) {
                 val first = updates.receive()
                 withFrameNanos { }
-                subscribers[first.first]?.invoke(first.second)
+                subscribers[first.first]?.show(first.first, first.second)
                 for (i in 1..11) {
                     val (index, result) = updates.tryReceive().getOrNull() ?: break
-                    subscribers[index]?.invoke(result)
+                    subscribers[index]?.show(index, result)
                 }
             }
         }
@@ -105,14 +91,10 @@ internal class ThumbnailGrid(
             var fastUntil = 0L
             var lastWindow: ThumbnailWindow? = null
             snapshotFlow {
-                val visible = grid.layoutInfo.visibleItemsInfo
-                val offset = layout.scroll(grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+                val offset = nav.scroll(layout)
                 val paused = !nav.showing || nav.scrubbing || nav.reflow != null ||
                     (local && progress.value < 1f)
-                Viewport(
-                    visible.firstOrNull()?.index ?: 0, visible.lastOrNull()?.index ?: -1,
-                    offset, grid.isScrollInProgress, paused, nav.focusIndex,
-                )
+                Viewport(offset, nav.scrolling(layout), paused, nav.focusIndex)
             }.collect { view ->
                 val now = SystemClock.uptimeMillis()
                 val delta = view.offset - previous
@@ -130,45 +112,56 @@ internal class ThumbnailGrid(
                     now < fastUntil -> Movement.Fast
                     else -> Movement.Slow
                 }
-                val window = ThumbnailWindow(view.first, view.last, motion, forward, view.focus)
-                if (window != lastWindow) {
-                    lastWindow = window
-                    windows.trySend(window)
+                val first = layout.firstPage(view.offset)
+                val last = layout.lastPage(view.offset)
+                val previousWindow = lastWindow
+                if (previousWindow == null || previousWindow.first != first || previousWindow.last != last ||
+                    previousWindow.motion != motion || previousWindow.forward != forward ||
+                    previousWindow.focus != view.focus
+                ) {
+                    lastWindow = ThumbnailWindow(first, last, motion, forward, view.focus)
+                    latest = lastWindow
                     wake.trySend(Unit)
                 }
             }
         }
 
         val running = mutableMapOf<Int, Job>()
-        val completed = mutableSetOf<Int>()
-        var queue = emptyList<Int>().iterator()
+        val queue = ThumbnailQueue(layout.columns, pages.size)
         var slots = 0
         for (signal in wake) {
-            val next = windows.tryReceive().getOrNull()
+            val next = latest
             if (next != null) {
+                latest = null
                 slots = concurrency(layout.columns, local, next.motion)
-                val ordered = if (slots == 0) emptyList() else next.priority(layout.columns, pages.size)
-                val wanted = ordered.toHashSet()
-                completed.retainAll(wanted)
-                running.keys.toList().forEach { index ->
-                    if (index !in wanted) running.remove(index)?.cancel()
+                queue.update(next)
+                // This scan is bounded by in-flight requests (at most 16), not the viewport.
+                if (running.isNotEmpty()) {
+                    val iterator = running.entries.iterator()
+                    while (iterator.hasNext()) {
+                        val (index, job) = iterator.next()
+                        if (slots == 0 || !queue.contains(index)) {
+                            iterator.remove()
+                            queue.retry(index)
+                            job.cancel()
+                        }
+                    }
                 }
-                queue = ordered.iterator()
             }
-            while (running.size < slots && queue.hasNext()) {
-                val index = queue.next()
-                if (index in running || index in completed) continue
+            while (running.size < slots) {
+                val index = queue.poll()
+                if (index < 0) break
+                val sink = subscribers[index]
+                if (sink?.ready(index, size) == true) continue
                 val page = pages[index]
                 val cached = loader.cached(page, size)
                 if (cached != null && cached.size >= size) {
-                    subscribers[index]?.invoke(cached)
-                    completed.add(index)
+                    sink?.show(index, cached)
                     continue
                 }
                 val job = launch(start = CoroutineStart.LAZY) {
                     try {
                         loader.load(page, size) { updates.send(index to it) }
-                        completed.add(index)
                     } finally {
                         if (running[index] === coroutineContext[Job]) running.remove(index)
                         wake.trySend(Unit)
@@ -181,7 +174,7 @@ internal class ThumbnailGrid(
     }
 
     private data class Viewport(
-        val first: Int, val last: Int, val offset: Long, val moving: Boolean, val paused: Boolean, val focus: Int,
+        val offset: Long, val moving: Boolean, val paused: Boolean, val focus: Int,
     )
 }
 
