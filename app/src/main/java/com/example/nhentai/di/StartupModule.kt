@@ -40,6 +40,18 @@ class AppStartup @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val initialized = AtomicBoolean(false)
 
+    private val trimScheduled = AtomicBoolean(false)
+
+    // Coalesce bursts of network image writes. Never walk download folders per image.
+    fun imageCacheGrew() {
+        if (!trimScheduled.compareAndSet(false, true)) return
+        scope.launch {
+            delay(2000)
+            trimScheduled.set(false)
+            storageQuota.trimThumbnails()
+        }
+    }
+
     fun initialize() {
         if (!initialized.compareAndSet(false, true)) return
 

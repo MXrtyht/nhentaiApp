@@ -492,4 +492,14 @@
     <string name="archive_open">打开 ZIP / CBZ</string>
     <string name="archive_cache_full">手机可用空间不足，无法临时缓存压缩包。请腾出空间后重试。</string>
     <string name="archive_read_error">无法读取压缩包，请选择含有图片且未加密的 ZIP 或 CBZ 文件。</string>
+    <string name="thumbs_group">压缩包缩略图</string>
+    <string name="thumbs_enable">保存缩略图到本机</string>
+    <string name="thumbs_description">再次打开 ZIP 或 CBZ 时复用。关闭后清除已保存的缩略图，仍可使用内存预览。</string>
+    <string name="thumbs_limit">缓存大小上限</string>
+    <string name="thumbs_effective">当前可用上限 %1$s，计入应用总存储。</string>
+    <string name="thumbs_clear">清除缩略图缓存</string>
+    <string name="thumbs_confirm">将释放 %1$s。原始压缩包、下载内容和阅读进度不受影响。</string>
+    <string name="thumbs_custom">自定义大小（正整数）</string>
+    <string name="thumbs_hint">按需占用空间。超出上限时优先清理最久未用的缩略图。不限制时仍受总存储上限和设备剩余空间约束。</string>
+    <string name="storage_update_failed">保存存储设置失败</string>
 </resources>

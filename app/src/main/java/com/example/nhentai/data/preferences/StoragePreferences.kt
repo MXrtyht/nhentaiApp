@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.nhentai.data.storage.ThumbnailPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -156,6 +157,21 @@ class StoragePreferences internal constructor(
             ?.apply()
     }
 
+    suspend fun thumbnailPolicy(): ThumbnailPolicy {
+        val data = dataStore.data.first()
+        return ThumbnailPolicy(
+            enabled = data[KEY_THUMBNAIL_ENABLED] ?: true,
+            megabytes = data[KEY_THUMBNAIL_MB]?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt() ?: 256,
+        )
+    }
+
+    suspend fun setThumbnailPolicy(policy: ThumbnailPolicy) {
+        dataStore.edit {
+            it[KEY_THUMBNAIL_ENABLED] = policy.enabled
+            it[KEY_THUMBNAIL_MB] = policy.megabytes.toLong()
+        }
+    }
+
     val pauseDownloadsOnLowBattery: Flow<Boolean> = dataStore.data
         .catch { throwable ->
             if (throwable is IOException) emit(emptyPreferences()) else throw throwable
@@ -196,6 +212,8 @@ class StoragePreferences internal constructor(
         const val KEY_CACHED_DOWNLOADED_BYTES = "cached_downloaded_bytes"
         const val KEY_LAST_WORK_PRUNE_MS = "last_work_prune_ms"
         const val WORK_PRUNE_INTERVAL_MS = 24L * 60L * 60L * 1000L
+        val KEY_THUMBNAIL_ENABLED = booleanPreferencesKey("archive_thumbnail_enabled")
+        val KEY_THUMBNAIL_MB = longPreferencesKey("archive_thumbnail_mb")
         val KEY_LIMIT_BYTES = longPreferencesKey("storage_limit_bytes")
         val KEY_PAUSE_DOWNLOADS_ON_LOW_BATTERY =
             booleanPreferencesKey("pause_downloads_on_low_battery")

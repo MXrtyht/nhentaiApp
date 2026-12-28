@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.nhentai.R
 import com.example.nhentai.data.preferences.StorageLimit
+import com.example.nhentai.data.storage.ThumbnailPolicy
 import com.example.nhentai.ui.common.displayLabel
 import com.example.nhentai.ui.common.formatBytes
 import com.example.nhentai.ui.common.trackUserActivity
@@ -48,6 +49,8 @@ import com.example.nhentai.ui.feature.settings.components.SettingsSection
 fun StorageSettingsSection(
     state: StorageUiState,
     onLimitChange: (StorageLimit) -> Unit,
+    onThumbnailChange: (ThumbnailPolicy) -> Unit,
+    onClearThumbnails: () -> Unit,
     onPauseDownloadsOnLowBatteryChange: (Boolean) -> Unit,
     onClearImageCache: () -> Unit,
     onClearReadingProgress: () -> Unit,
@@ -89,12 +92,12 @@ fun StorageSettingsSection(
                 state.isOverLimit ->
                     stringResource(
                         R.string.storage_limit_desc_over,
-                        formatBytes(state.downloadsBytes + state.imageCacheBytes),
+                        formatBytes(state.totalBytes),
                     )
                 else ->
                     stringResource(
                         R.string.storage_limit_desc_using,
-                        formatBytes(state.downloadsBytes + state.imageCacheBytes),
+                        formatBytes(state.totalBytes),
                         state.limit.displayLabel(),
                     )
             },
@@ -114,6 +117,7 @@ fun StorageSettingsSection(
                 StorageLimit.entries.forEach { option ->
                     FilterChip(
                         selected = state.limit == option,
+                        enabled = !state.isBusy,
                         onClick = { onLimitChange(option) },
                         label = {
                             Text(
@@ -158,6 +162,8 @@ fun StorageSettingsSection(
             },
         )
     }
+
+    ThumbnailSettings(state, onThumbnailChange, onClearThumbnails)
 
     // 3. Data Cleanup: recoverable cache -> reading positions -> destructive download removal.
     SettingsSection(title = stringResource(R.string.settings_group_storage_cleanup)) {

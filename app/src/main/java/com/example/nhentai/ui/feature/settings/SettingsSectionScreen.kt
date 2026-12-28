@@ -164,7 +164,7 @@ private fun StorageSectionRoute(
                             StorageMessage.DownloadsDeleted,
                             -> BannerTone.Success
 
-                            StorageMessage.DeleteDownloadsFailed -> BannerTone.Error
+                            StorageMessage.UpdateStorageFailed, StorageMessage.DeleteDownloadsFailed -> BannerTone.Error
                         },
                     ),
                 )
@@ -183,6 +183,8 @@ private fun StorageSectionRoute(
     StorageSettingsSection(
         state = storageState,
         onLimitChange = storageViewModel::setLimit,
+        onThumbnailChange = storageViewModel::setThumbnailPolicy,
+        onClearThumbnails = storageViewModel::clearThumbnails,
         onPauseDownloadsOnLowBatteryChange = storageViewModel::setPauseDownloadsOnLowBattery,
         onClearImageCache = storageViewModel::clearImageCache,
         onClearReadingProgress = storageViewModel::clearReadingProgress,
@@ -256,6 +258,7 @@ private fun AboutSectionRoute(
  */
 @Composable
 private fun storageMessageTexts(): Map<StorageMessage, String> = mapOf(
+    StorageMessage.UpdateStorageFailed to stringResource(R.string.storage_update_failed),
     StorageMessage.CacheCleared to stringResource(R.string.storage_msg_cache_cleared),
     StorageMessage.ProgressCleared to stringResource(R.string.storage_msg_progress_cleared),
     StorageMessage.DownloadsDeleted to stringResource(R.string.storage_msg_downloads_deleted),

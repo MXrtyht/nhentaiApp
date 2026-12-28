@@ -7,6 +7,8 @@ import com.example.nhentai.data.preferences.ReadingProgressStore
 import com.example.nhentai.data.preferences.StorageLimit
 import com.example.nhentai.data.preferences.StoragePreferences
 import com.example.nhentai.data.storage.DiskCacheBudget
+import com.example.nhentai.data.storage.ArchiveThumbnailCache
+import com.example.nhentai.data.storage.ThumbnailPolicy
 import com.example.nhentai.data.storage.DiskCacheBudgetResolver
 import com.example.nhentai.data.storage.DiskCacheConstraintSource
 import com.example.nhentai.domain.repository.DownloadRepository
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import javax.inject.Inject
 
 /** Everything the storage section of Settings shows. */
@@ -33,6 +36,9 @@ data class StorageUiState(
     val downloadCount: Int = 0,
     /** Bytes occupied by Coil's image cache. */
     val imageCacheBytes: Long = 0,
+    val thumbnailBytes: Long = 0,
+    val thumbnailPolicy: ThumbnailPolicy = ThumbnailPolicy(),
+    val thumbnailCap: Long = 0,
     /** Effective disk-cache cap resolved for the current limit and device storage. */
     val effectiveImageCacheCapBytes: Long = 0,
     /** Active disk-cache maxSize configured on the running Coil ImageLoader instance. */
@@ -48,13 +54,14 @@ data class StorageUiState(
     /** True while a measurement or a clear is running. */
     val isBusy: Boolean = false,
 ) {
+    val totalBytes get() = downloadsBytes + imageCacheBytes + thumbnailBytes
     val hasDownloads: Boolean get() = downloadCount > 0
     val hasImageCache: Boolean get() = imageCacheBytes > 0
     val hasProgress: Boolean get() = trackedProgressCount > 0
 
     /** True when the chosen limit has been reached, so new downloads will be refused. */
     val isOverLimit: Boolean
-        get() = !limit.isUnlimited && (downloadsBytes + imageCacheBytes) > limit.bytes
+        get() = !limit.isUnlimited && totalBytes > limit.bytes
 }
 
 /**
@@ -71,6 +78,7 @@ class StorageViewModel @Inject constructor(
     private val downloadRepository: DownloadRepository,
     private val readingProgress: ReadingProgressStore,
     private val storagePreferences: StoragePreferences,
+    private val thumbnails: ArchiveThumbnailCache,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(StorageUiState())
@@ -128,9 +136,16 @@ class StorageViewModel @Inject constructor(
                 val activeCapBytes = diskCache?.maxSize ?: 0L
                 val currentLimit = storagePreferences.currentLimit()
                 val pauseOnLowBattery = storagePreferences.currentPauseDownloadsOnLowBattery()
+                thumbnails.trim()
+                val thumbnailBytes = thumbnails.size()
+                val thumbnailPolicy = try {
+                    storagePreferences.thumbnailPolicy()
+                } catch (_: IOException) {
+                    ThumbnailPolicy(enabled = false)
+                }
                 val budget = DiskCacheBudgetResolver.resolve(
                     configuredLimit = currentLimit,
-                    downloadedBytes = totalBytes,
+                    downloadedBytes = totalBytes + thumbnailBytes,
                     cacheDirFile = DiskCacheBudgetResolver.cacheDir(context),
                     existingCacheBytes = cacheBytes,
                 )
@@ -139,6 +154,11 @@ class StorageViewModel @Inject constructor(
                     downloadCount = count,
                     trackedProgressCount = tracked,
                     imageCacheBytes = cacheBytes,
+                    thumbnailPolicy = thumbnailPolicy,
+                    thumbnailBytes = thumbnailBytes,
+                    thumbnailCap = thumbnailPolicy.effectiveBytes(
+                        currentLimit, totalBytes, cacheBytes, thumbnailBytes, context.cacheDir.usableSpace,
+                    ),
                     activeCacheCapBytes = activeCapBytes,
                     budget = budget,
                     limit = currentLimit,
@@ -151,6 +171,9 @@ class StorageViewModel @Inject constructor(
                     downloadsBytes = snapshot.downloadsBytes,
                     downloadCount = snapshot.downloadCount,
                     imageCacheBytes = snapshot.imageCacheBytes,
+                    thumbnailBytes = snapshot.thumbnailBytes,
+                    thumbnailPolicy = snapshot.thumbnailPolicy,
+                    thumbnailCap = snapshot.thumbnailCap,
                     effectiveImageCacheCapBytes = snapshot.budget.effectiveMaxBytes,
                     activeImageCacheCapBytes = snapshot.activeCacheCapBytes,
                     imageCacheConstraintSource = snapshot.budget.constraintSource,
@@ -168,6 +191,9 @@ class StorageViewModel @Inject constructor(
         val downloadCount: Int,
         val trackedProgressCount: Int,
         val imageCacheBytes: Long,
+        val thumbnailPolicy: ThumbnailPolicy,
+        val thumbnailBytes: Long,
+        val thumbnailCap: Long,
         val activeCacheCapBytes: Long,
         val budget: DiskCacheBudget,
         val limit: StorageLimit,
@@ -182,32 +208,29 @@ class StorageViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Changes the cap.
-     *
-     * Lowering it below the current usage does not delete anything by itself: the
-     * next launch clears the cache, and a download request is refused until the
-     * total fits. Deleting a user's downloads to satisfy a slider they just moved
-     * would be the app acting on a number without asking.
-     */
-    fun setLimit(limit: StorageLimit) {
+    fun setLimit(limit: StorageLimit) = updateStorage {
+        storagePreferences.setLimit(limit)
+        thumbnails.trim()
+    }
+
+    fun setThumbnailPolicy(policy: ThumbnailPolicy) = updateStorage {
+        thumbnails.configure(policy)
+    }
+
+    fun clearThumbnails() = updateStorage {
+        thumbnails.clear()
+        _effects.send(StorageEffect.ShowMessage(StorageMessage.CacheCleared))
+    }
+
+    private fun updateStorage(action: suspend () -> Unit) {
         viewModelScope.launch {
-            storagePreferences.setLimit(limit)
-            val currentState = _uiState.value
-            val budget = withContext(Dispatchers.IO) {
-                DiskCacheBudgetResolver.resolve(
-                    configuredLimit = limit,
-                    downloadedBytes = currentState.downloadsBytes,
-                    cacheDirFile = DiskCacheBudgetResolver.cacheDir(context),
-                    existingCacheBytes = currentState.imageCacheBytes,
-                )
-            }
-            _uiState.update {
-                it.copy(
-                    limit = limit,
-                    effectiveImageCacheCapBytes = budget.effectiveMaxBytes,
-                    imageCacheConstraintSource = budget.constraintSource,
-                )
+            _uiState.update { it.copy(isBusy = true) }
+            try {
+                action()
+            } catch (_: IOException) {
+                _effects.send(StorageEffect.ShowMessage(StorageMessage.UpdateStorageFailed))
+            } finally {
+                measure()
             }
         }
     }
@@ -293,4 +316,5 @@ enum class StorageMessage {
     ProgressCleared,
     DownloadsDeleted,
     DeleteDownloadsFailed,
+    UpdateStorageFailed,
 }

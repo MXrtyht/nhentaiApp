@@ -10,6 +10,7 @@ import com.example.nhentai.data.local.download.DownloadMetaStore
 import com.example.nhentai.data.local.download.DownloadPaths
 import com.example.nhentai.data.local.download.DownloadTitle
 import com.example.nhentai.data.storage.StorageQuota
+import com.example.nhentai.data.storage.ThumbnailPolicy
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -30,6 +31,17 @@ import java.io.File
 import java.io.IOException
 
 class StoragePreferencesSnapshotTest {
+
+    @Test fun thumbnailPolicySurvivesReopeningIncludingDisabledAndUnlimited() = runTest {
+        val store = ScriptedDataStore()
+        val prefs = StoragePreferences(store, null)
+        assertEquals(ThumbnailPolicy(), prefs.thumbnailPolicy())
+        for (policy in listOf(ThumbnailPolicy(true, 300), ThumbnailPolicy(false, 300), ThumbnailPolicy(true, 0))) {
+            prefs.setThumbnailPolicy(policy)
+            assertEquals(policy, StoragePreferences(store, null).thumbnailPolicy())
+        }
+        assertEquals(StorageLimit.GB2, prefs.currentLimit())
+    }
 
     @get:Rule
     val tempFolder = TemporaryFolder()

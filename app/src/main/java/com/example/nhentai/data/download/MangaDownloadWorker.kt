@@ -15,6 +15,7 @@ import com.example.nhentai.data.local.download.DownloadPaths
 import com.example.nhentai.data.local.download.DownloadTag
 import com.example.nhentai.data.local.download.DownloadTitle
 import com.example.nhentai.data.preferences.StoragePreferences
+import com.example.nhentai.data.storage.StorageQuota
 import com.example.nhentai.domain.model.GalleryPage
 import com.example.nhentai.domain.repository.GalleryRepository
 import dagger.assisted.Assisted
@@ -62,6 +63,7 @@ class MangaDownloadWorker @AssistedInject constructor(
     private val metaStore: DownloadMetaStore,
     private val reachability: ServerReachability,
     private val storagePreferences: StoragePreferences,
+    private val storageQuota: StorageQuota,
     /**
      * Wakes the downloads screen's progress poller when this run ends.
      *
@@ -255,6 +257,7 @@ class MangaDownloadWorker @AssistedInject constructor(
                 presentPages = totalPages,
                 totalBytes = outcome.totalPageBytes,
             )
+            storageQuota.refreshAfterDownload()
             Log.d(TAG, "gallery $galleryId complete")
             // The one outcome the user cannot learn any other way: they are very
             // likely not on the downloads screen by the time this lands.

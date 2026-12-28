@@ -20,8 +20,9 @@ data class StorageUsage(
     val downloadsBytes: Long,
     /** Bytes of Coil's image cache. Deleting this costs nothing but a re-fetch. */
     val imageCacheBytes: Long,
+    val thumbnailBytes: Long = 0,
 ) {
-    val totalBytes: Long get() = downloadsBytes + imageCacheBytes
+    val totalBytes: Long get() = downloadsBytes + imageCacheBytes + thumbnailBytes
 }
 
 /**
@@ -82,6 +83,7 @@ class StorageQuota @Inject constructor(
     private val paths: DownloadPaths,
     private val preferences: StoragePreferences,
     private val metaStore: DownloadMetaStore? = null,
+    private val thumbnails: ArchiveThumbnailCache = ArchiveThumbnailCache(context, preferences),
 ) {
 
     /**
@@ -95,6 +97,7 @@ class StorageQuota @Inject constructor(
         StorageUsage(
             downloadsBytes = downloaded,
             imageCacheBytes = imageCacheBytes(),
+            thumbnailBytes = thumbnails.size(),
         )
     }
 
@@ -107,9 +110,14 @@ class StorageQuota @Inject constructor(
      */
     suspend fun check(): QuotaCheck = withContext(Dispatchers.IO) {
         val limit = preferences.currentLimit()
-        val before = measure()
+        val initial = measure()
+        val before = if (initial.thumbnailBytes > 0L) {
+            thumbnails.trim()
+            initial.copy(thumbnailBytes = thumbnails.size())
+        } else initial
 
         if (limit.isUnlimited || before.totalBytes <= limit.bytes) {
+            if (initial != before) return@withContext QuotaCheck.FreedCache(initial, before, limit)
             return@withContext QuotaCheck.Allowed(before, limit)
         }
 
@@ -133,12 +141,21 @@ class StorageQuota @Inject constructor(
             // only the O(1) cache journal size.
             val after = before.copy(imageCacheBytes = imageCacheBytes())
             if (after.totalBytes <= limit.bytes) {
-                return@withContext QuotaCheck.FreedCache(before, after, limit)
+                return@withContext QuotaCheck.FreedCache(initial, after, limit)
             }
             return@withContext QuotaCheck.Exceeded(after, limit)
         }
 
         QuotaCheck.Exceeded(before, limit)
+    }
+
+    suspend fun trimThumbnails() = thumbnails.trim()
+
+    suspend fun refreshAfterDownload() {
+        if (thumbnails.size() > 0L) {
+            measure()
+            thumbnails.trim()
+        }
     }
 
     /** Drops both of Coil's caches; the disk one is what the size is about. */
